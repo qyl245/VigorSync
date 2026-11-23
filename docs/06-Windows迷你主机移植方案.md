@@ -328,7 +328,9 @@ VIGORSYNC_WEATHER_LONGITUDE=114.0579
 
 为兼容这种漂移，Live Engine 打开摄像头时按“首选索引 → `0–4` 中其余索引”的顺序尝试，使用第一个能成功打开的摄像头；实际使用的索引记录在 `active_index`，发生回退时输出 warning 日志（如 `camera index 1 unavailable; falling back to index 0`）。
 
-回退范围固定为 `0–4`，不会无限扫描；后端仍按 `VIGORYSYNC_CAMERA_BACKEND` 执行，不会在 DirectShow 打不开时自动切换 MSMF。
+回退范围固定为 `0–4`，不会无限扫描。后端按 `VIGORYSYNC_CAMERA_BACKEND` 执行：`auto` 时按 DirectShow → MSMF → OpenCV 默认顺序尝试；显式指定 `dshow`/`msmf` 时默认只用该后端，设置 `VIGORYSYNC_CAMERA_BACKEND_FALLBACK=1` 才允许回退到另一后端。
+
+每次打开会用 `VIGORYSYNC_CAMERA_FIRST_FRAME_TIMEOUT_S`（默认 `3` 秒，设 `0` 关闭首帧探测）等待第一帧；超时不出帧即换下一个后端，避免 DirectShow 驱动兼容问题导致黑屏。设备实际分辨率与 FPS 会在打开后读回，并与请求值比对，写入日志和会话快照的 `camera` 字段，验收时可直接查看。
 
 回退只保证“能打开画面”，不保证“选对设备”，现场仍必须显式完成一次摄像头探测并记录索引，不能假设索引仍为 `1`。
 
@@ -675,15 +677,14 @@ D:\VigorSync\app-<new-version>\
 
 ## 15. 后续改进项
 
-在本轮迁移完成后，建议按以下顺序补齐产品化能力：
+在本轮迁移完成后，建议按以下顺序补齐产品化能力（`machine.env` 加载器、摄像头首帧探测/后端回退和实际分辨率与 FPS 读回已在当前版本实现）：
 
-1. 增加 `config\machine.env` 加载器和配置校验，不依赖全局环境变量。
-2. 增加摄像头候选探测、DirectShow/MSMF 回退和实际分辨率/FPS 读回。
-3. 用摄像头名称、VID/PID 或序列号绑定稳定设备身份，避免索引漂移。
-4. 增加“迁移诊断”页面，显示摄像头、WebView2、音频、端口和网络状态。
-5. 将 P0 工作区包升级为 P1 便携 Python 包，减少现场安装步骤。
-6. 在干净 Windows 虚拟机上验证安装、升级、卸载和 P2 PyInstaller 包，再决定是否替代 P1。
-7. 评估 Windows 日志轮转、数据保留和磁盘告警策略。
+1. 为 `machine.env` 增加配置校验，检查必填项、类型和端口冲突。
+2. 用摄像头名称、VID/PID 或序列号绑定稳定设备身份，避免索引漂移。
+3. 增加“迁移诊断”页面，显示摄像头、WebView2、音频、端口和网络状态。
+4. 将 P0 工作区包升级为 P1 便携 Python 包，减少现场安装步骤。
+5. 在干净 Windows 虚拟机上验证安装、升级、卸载和 P2 PyInstaller 包，再决定是否替代 P1。
+6. 评估 Windows 日志轮转、数据保留和磁盘告警策略。
 
 ## 16. 完成定义
 

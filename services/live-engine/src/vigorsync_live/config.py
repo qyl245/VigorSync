@@ -23,6 +23,11 @@ def _env_int(name: str, default: int) -> int:
     return default if raw is None else int(raw)
 
 
+def _env_float(name: str, default: float) -> float:
+    raw = os.getenv(name)
+    return default if raw is None else float(raw)
+
+
 @dataclass(frozen=True, slots=True)
 class Settings:
     project_root: Path
@@ -53,6 +58,8 @@ class Settings:
     tts_min_confidence: float = 0.75
     tts_code_cooldown_ms: int = 5000
     tts_global_cooldown_ms: int = 3000
+    camera_first_frame_timeout_s: float = 3.0
+    camera_backend_fallback: bool = False
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -165,6 +172,17 @@ class Settings:
             tts_global_cooldown_ms=max(
                 0,
                 _env_int("VIGORSYNC_TTS_GLOBAL_COOLDOWN_MS", 3000),
+            ),
+            camera_first_frame_timeout_s=max(
+                0.0,
+                min(
+                    30.0,
+                    _env_float("VIGORYSYNC_CAMERA_FIRST_FRAME_TIMEOUT_S", 3.0),
+                ),
+            ),
+            camera_backend_fallback=_env_bool(
+                "VIGORYSYNC_CAMERA_BACKEND_FALLBACK",
+                False,
             ),
         )
 

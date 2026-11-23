@@ -96,6 +96,10 @@ Windows 优先使用索引 `1`，对应当前项目使用的 USB 彩色摄像头
 
 默认模型复杂度为 `0`，即 MediaPipe Pose Lite，并使用 CPU 推理。Windows 默认使用
 首帧更快的 DirectShow；`VIGORSYNC_CAMERA_BACKEND` 可设为 `auto`、`dshow` 或 `msmf`。
+`auto` 按 DirectShow → MSMF → OpenCV 默认顺序尝试；显式指定后端时默认不切换，
+设置 `VIGORYSYNC_CAMERA_BACKEND_FALLBACK=1` 才允许回退到另一后端。
+每次打开会用 `VIGORYSYNC_CAMERA_FIRST_FRAME_TIMEOUT_S`（默认 3 秒，0 关闭）等待首帧，
+超时无帧即换下一个后端；设备实际分辨率与 FPS 会读回，写入会话快照的 `camera` 字段。
 `VIGORSYNC_INFERENCE_FPS` 默认限制为 `20`，推理线程只处理最新帧，超过预算的旧帧会
 被跳过。
 MJPEG 与骨架合成默认限制为 `15 FPS`，可通过 `VIGORSYNC_PREVIEW_FPS` 调整。

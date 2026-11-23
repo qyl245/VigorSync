@@ -136,6 +136,7 @@ class SessionRuntime:
         self._pose_confidence_sum = 0.0
         self._pose_confidence_count = 0
         self._startup_timings: dict[str, float] = {}
+        self._camera_info: dict[str, Any] | None = None
 
         self._state_machine = StateMachine(
             request.exercise,
@@ -250,6 +251,11 @@ class SessionRuntime:
     def startup_timings(self) -> dict[str, float]:
         with self._status_lock:
             return dict(self._startup_timings)
+
+    @property
+    def camera_info(self) -> dict[str, Any] | None:
+        with self._status_lock:
+            return dict(self._camera_info) if self._camera_info else None
 
     @property
     def speech_status(self) -> dict[str, Any]:
@@ -413,6 +419,14 @@ class SessionRuntime:
                 "camera_open_ms",
                 (time.monotonic() - camera_open_started) * 1000,
             )
+            info = getattr(source, "info", None)
+            if callable(info):
+                with self._status_lock:
+                    self._camera_info = info()
+                self._record_startup_timing(
+                    "camera_first_frame_ms",
+                    float(getattr(source, "first_frame_ms", 0.0) or 0.0),
+                )
             first_frame = True
             while not self._stop_event.is_set():
                 frame = source.read()
