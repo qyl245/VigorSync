@@ -1,4 +1,4 @@
-# VigorSync 目标机环境配置脚本
+﻿# VigorSync 目标机环境配置脚本
 #
 # 用途：在一台全新的 Windows 迷你主机上完成 VigorSync 运行环境的创建与校验。
 #       - 检查 Python 3.12 x64

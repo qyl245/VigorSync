@@ -1,4 +1,4 @@
-# 读取 config\machine.env 并注入当前 PowerShell 进程的环境变量。
+﻿# 读取 config\machine.env 并注入当前 PowerShell 进程的环境变量。
 # 已有环境变量优先；解析规则与 apps\desktop\env_file.py 保持一致。
 function Import-VigorSyncMachineEnv {
     param(
