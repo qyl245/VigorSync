@@ -90,8 +90,9 @@ $env:VIGORSYNC_CAMERA_HEIGHT = "480"
 $env:VIGORSYNC_CAMERA_FPS = "30"
 ```
 
-Windows 默认使用索引 `1`，对应当前项目使用的 USB 彩色摄像头。若 Windows 重新枚举
-设备导致索引变化，可用 `VIGORSYNC_CAMERA_INDEX` 覆盖。
+Windows 优先使用索引 `1`，对应当前项目使用的 USB 彩色摄像头。Windows 重新枚举设备
+可能改变索引，此时会自动回退到 `0–4` 中第一个可打开的摄像头；也可用
+`VIGORSYNC_CAMERA_INDEX` 指定优先索引。
 
 默认模型复杂度为 `0`，即 MediaPipe Pose Lite，并使用 CPU 推理。Windows 默认使用
 首帧更快的 DirectShow；`VIGORSYNC_CAMERA_BACKEND` 可设为 `auto`、`dshow` 或 `msmf`。
