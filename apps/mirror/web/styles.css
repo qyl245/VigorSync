@@ -944,6 +944,43 @@ input:focus {
   text-decoration: none;
 }
 
+.report-viewer {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+}
+
+.report-viewer[hidden] {
+  display: none;
+}
+
+.report-viewer-bar {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+  backdrop-filter: blur(18px);
+}
+
+.report-viewer-title {
+  font-family: var(--display);
+  font-size: 0.78rem;
+  letter-spacing: 0.18em;
+  color: var(--muted);
+}
+
+.report-frame {
+  flex: 1;
+  width: 100%;
+  border: 0;
+  background: var(--camera-bg);
+}
+
 @media (max-width: 900px) {
   body {
     overflow: auto;

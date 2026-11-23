@@ -797,7 +797,13 @@ class SessionRuntime:
                 self._jpeg_condition.wait(timeout=timeout)
             return self._jpeg_version, self._latest_jpeg
 
-    def _emit_state(self, status: str, previous: str) -> None:
+    def _emit_state(
+        self,
+        status: str,
+        previous: str,
+        *,
+        error: dict[str, Any] | None = None,
+    ) -> None:
         elapsed_ms = int(
             (
                 time.monotonic()
@@ -809,11 +815,13 @@ class SessionRuntime:
             )
             * 1000
         )
-        self._emit(
-            "session.state",
-            {"status": status, "previous_status": previous},
-            max(0, elapsed_ms),
-        )
+        payload: dict[str, Any] = {
+            "status": status,
+            "previous_status": previous,
+        }
+        if error:
+            payload["error"] = dict(error)
+        self._emit("session.state", payload, max(0, elapsed_ms))
 
     def _emit(
         self,
@@ -859,10 +867,18 @@ class SessionRuntime:
             self._status = "failed"
             self._error = {"code": code, "message": message[:512]}
         self._stop_event.set()
+        error = dict(self._error) if self._error else None
         try:
-            self._emit_state("failed", previous)
+            self._emit_state("failed", previous, error=error)
         except Exception:
             pass
+        if self._core_reporter is not None:
+            self._core_reporter.submit(
+                "failed",
+                dict(self._latest_metrics),
+                int(float(self._latest_metrics.get("elapsed_s", 0)) * 1000),
+                error=error,
+            )
 
     def _join_threads(self) -> None:
         current = threading.current_thread()

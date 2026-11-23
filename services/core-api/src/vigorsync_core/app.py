@@ -33,7 +33,12 @@ from .discovery import DiscoveryResponder
 from .events import EventHub
 from .live_client import LiveClient, LiveEngineError
 from .offline_client import OfflineClient, OfflineWorkerError
-from .state import InvalidTransition, command_target, internal_target
+from .state import (
+    TERMINAL,
+    InvalidTransition,
+    command_target,
+    internal_target,
+)
 
 
 LOGGER = logging.getLogger(__name__)
@@ -176,6 +181,7 @@ class InternalState(BaseModel):
     status: str
     t_ms: int = 0
     payload: dict[str, Any] = Field(default_factory=dict)
+    error: dict[str, Any] | None = None
 
 
 class InternalFinalize(BaseModel):
@@ -1532,6 +1538,22 @@ def create_app(
         payload: InternalState,
     ) -> dict[str, Any]:
         record = get_session_or_404(session_id)
+        if payload.status == "failed" and record["status"] not in TERMINAL:
+            error = payload.error or {
+                "code": "live_failed",
+                "message": "Live Engine 运行失败",
+            }
+            database.update_session(session_id, status="failed", error=error)
+            event = await append_and_publish(
+                session_id,
+                "session.state",
+                {
+                    "status": "failed",
+                    "previous_status": record["status"],
+                    "error": error,
+                },
+            )
+            return {"accepted": True, "seq": event["seq"]}
         status_changed = (
             payload.status in {"active", "paused"}
             and record["status"] != payload.status

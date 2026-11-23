@@ -365,6 +365,47 @@ class CoreApiTests(unittest.TestCase):
             any(item["type"] == "session.state" for item in events["items"])
         )
 
+    def test_live_failure_marks_session_failed(self) -> None:
+        session = self.create_session()
+        session_id = session["session_id"]
+        started = self.client.post(
+            f"/api/v1/sessions/{session_id}/start",
+            headers={**self.headers, "Idempotency-Key": "start-fail-1"},
+        )
+        self.assertEqual(200, started.status_code, started.text)
+        failed = self.client.post(
+            f"/api/v1/internal/sessions/{session_id}/state",
+            json={
+                "status": "failed",
+                "t_ms": 266,
+                "payload": {},
+                "error": {
+                    "code": "camera_open_failed",
+                    "message": "cannot open camera index 1",
+                },
+            },
+        )
+        self.assertEqual(200, failed.status_code, failed.text)
+        detail = self.client.get(f"/dev/v1/sessions/{session_id}").json()
+        self.assertEqual("failed", detail["status"])
+        self.assertEqual("camera_open_failed", detail["error"]["code"])
+
+        events = self.client.get(
+            f"/api/v1/sessions/{session_id}/events",
+            headers=self.headers,
+        ).json()["items"]
+        failed_states = [
+            item
+            for item in events
+            if item["type"] == "session.state"
+            and item["payload"].get("status") == "failed"
+        ]
+        self.assertEqual(1, len(failed_states))
+        self.assertEqual(
+            "cannot open camera index 1",
+            failed_states[0]["payload"]["error"]["message"],
+        )
+
     def test_pairing_devices_are_deduplicated_by_name(self) -> None:
         again = self.client.post(
             "/api/v1/pairing/claim",
