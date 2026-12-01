@@ -143,8 +143,6 @@ case "$ACTION" in
         ;;
 esac
 
-PYTHON="$(resolve_vigorsync_python "$PROJECT_ROOT")" || exit 1
-
 RUNTIME_DIR="$PROJECT_ROOT/webdata/runtime"
 STATE_PATH="$RUNTIME_DIR/mirror-state.json"
 LIVE_LOG="$RUNTIME_DIR/live-engine.log"
@@ -185,13 +183,18 @@ port_owner() {
 
 state_valid() {
     [[ -f "$STATE_PATH" ]] || return 1
-    "$PYTHON" -c 'import json,sys; json.load(open(sys.argv[1], encoding="utf-8"))' \
-        "$STATE_PATH" >/dev/null 2>&1
+    if [[ -n "${PYTHON:-}" ]]; then
+        "$PYTHON" -c 'import json,sys; json.load(open(sys.argv[1], encoding="utf-8"))' \
+            "$STATE_PATH" >/dev/null 2>&1
+        return
+    fi
+    [[ -s "$STATE_PATH" ]]
 }
 
 read_state_field() {
     [[ -f "$STATE_PATH" ]] || return 0
-    "$PYTHON" - "$STATE_PATH" "$1" <<'PY' 2>/dev/null
+    if [[ -n "${PYTHON:-}" ]]; then
+        "$PYTHON" - "$STATE_PATH" "$1" <<'PY' 2>/dev/null
 import json
 import sys
 
@@ -208,6 +211,15 @@ if isinstance(value, bool):
     value = "true" if value else "false"
 print(value)
 PY
+        return
+    fi
+    # 没有可用的 Python 解释器时，按本脚本写入的单层 JSON 降级读取
+    local value
+    value="$(sed -n "s/.*\"$1\"[[:space:]]*:[[:space:]]*\"\{0,1\}\([^\",}]*\)\"\{0,1\}.*/\1/p" \
+        "$STATE_PATH" | head -n 1)"
+    [[ "$value" == "null" ]] && value=""
+    printf '%s\n' "$value"
+    return 0
 }
 
 write_state() {
@@ -268,19 +280,38 @@ stop_exact_process() {
     kill -9 "$pid" 2>/dev/null || true
 }
 
-stop_browser_profile() {
+browser_profile_pids() {
     local profile="$1" pid cmd
-    [[ -n "$profile" ]] || return 0
     ps -axo pid=,command= | while read -r pid cmd; do
         case "$cmd" in
             *"$profile"*)
                 case "$cmd" in
                     *"Google Chrome"* | *"Microsoft Edge"* | *"Chromium"* | *"Brave Browser"*)
-                        kill -9 "$pid" 2>/dev/null || true
+                        printf '%s\n' "$pid"
                         ;;
                 esac
                 ;;
         esac
+    done
+}
+
+stop_browser_profile() {
+    local profile="$1" pids attempt
+    [[ -n "$profile" ]] || return 0
+    pids="$(browser_profile_pids "$profile")"
+    [[ -n "$pids" ]] || return 0
+
+    printf '%s\n' "$pids" | while read -r pid; do
+        kill "$pid" 2>/dev/null || true
+    done
+    for attempt in 1 2 3 4 5 6; do
+        pids="$(browser_profile_pids "$profile")"
+        [[ -n "$pids" ]] || return 0
+        sleep 0.5
+    done
+    # 3 秒内未退出的浏览器进程再强制结束，避免长期占用 profile 目录
+    printf '%s\n' "$pids" | while read -r pid; do
+        kill -9 "$pid" 2>/dev/null || true
     done
 }
 
@@ -336,14 +367,19 @@ find_browser() {
 }
 
 if [[ "$ACTION" == "stop" ]]; then
+    # stop/status 不依赖可用的 Python：解释器缺失时降级读取状态文件
+    PYTHON="$(resolve_vigorsync_python "$PROJECT_ROOT" 2>/dev/null)" || PYTHON=""
     stop_managed_mirror
     exit 0
 fi
 
 if [[ "$ACTION" == "status" ]]; then
+    PYTHON="$(resolve_vigorsync_python "$PROJECT_ROOT" 2>/dev/null)" || PYTHON=""
     show_status
     exit 0
 fi
+
+PYTHON="$(resolve_vigorsync_python "$PROJECT_ROOT")" || exit 1
 
 mkdir -p "$RUNTIME_DIR" "$BROWSER_PROFILE"
 
@@ -470,13 +506,18 @@ if [[ "$NO_BROWSER" -eq 0 ]]; then
         echo "未找到 Chrome/Edge/Chromium/Brave，改用系统默认浏览器打开 $MIRROR_URL" >&2
         open "$MIRROR_URL" >/dev/null 2>&1 &
     else
-        browser_mode="--kiosk"
-        [[ "$WINDOWED" -eq 1 ]] && browser_mode="--app=$MIRROR_URL"
-        nohup "$browser" "$browser_mode" \
-            "--user-data-dir=$BROWSER_PROFILE" \
-            --no-first-run \
-            --no-default-browser-check \
-            "$MIRROR_URL" >/dev/null 2>&1 &
+        browser_args=(
+            "--user-data-dir=$BROWSER_PROFILE"
+            --no-first-run
+            --no-default-browser-check
+        )
+        if [[ "$WINDOWED" -eq 1 ]]; then
+            # --app 自带地址，再追加位置参数会多开一个普通窗口
+            browser_args=("--app=$MIRROR_URL" "${browser_args[@]}")
+        else
+            browser_args=(--kiosk "${browser_args[@]}" "$MIRROR_URL")
+        fi
+        nohup "$browser" "${browser_args[@]}" >/dev/null 2>&1 &
     fi
 fi
 
