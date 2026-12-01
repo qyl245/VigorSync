@@ -66,6 +66,16 @@ $env:ANDROID_HOME = "D:\app\Android\SDK"
 $env:FLUTTER_STORAGE_BASE_URL = "https://storage.flutter-io.cn"
 ```
 
+需要加速 pub 依赖下载时，可以额外设置镜像源（可选，不是必需）：
+
+```powershell
+$env:PUB_HOSTED_URL = "https://pub.flutter-io.cn"
+```
+
+设置后 `flutter pub get` 会把 `pubspec.lock` 中托管包的 `url` 字段统一改写为该镜像地址
+（包名与 sha256 不变，仅下载源不同）。未设置时保持 `https://pub.dev`。
+同一团队建议统一是否开启，避免 lockfile 在两种源之间来回变动。
+
 `android/settings.gradle.kts` 已配置阿里云 Maven 与 Flutter 中国镜像。构建调试包：
 
 ```powershell
