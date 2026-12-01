@@ -15,14 +15,44 @@ from fastapi import Depends, Header, HTTPException, Request
 from pydantic import BaseModel, Field
 
 
-SERVICE_ROOT = Path(__file__).resolve().parents[2]
-PROJECT_ROOT = SERVICE_ROOT.parents[1]
-RESOURCE_ROOT = Path(
-    os.getenv("VIGORYSYNC_RESOURCE_ROOT", str(PROJECT_ROOT))
-).resolve()
-VLS_ROOT = Path(
-    os.getenv("VIGORYSYNC_VLS_ROOT", str(SERVICE_ROOT / "vendor" / "vls"))
-).resolve()
+_PACKAGE_ROOT = Path(__file__).resolve().parent
+
+
+def _environment_path(name: str, default: Path) -> Path:
+    value = os.getenv(name, "").strip()
+    return (
+        Path(value).expanduser().resolve()
+        if value
+        else default.expanduser().resolve()
+    )
+
+
+if getattr(sys, "frozen", False):
+    RESOURCE_DEFAULT = Path(
+        getattr(sys, "_MEIPASS", _PACKAGE_ROOT)
+    ).resolve()
+    SERVICE_ROOT = RESOURCE_DEFAULT / "services" / "offline-worker"
+    PROJECT_DEFAULT = (
+        Path(os.getenv("LOCALAPPDATA") or Path.home()).resolve()
+        / "VigorSync"
+    )
+else:
+    SERVICE_ROOT = _PACKAGE_ROOT.parents[1]
+    PROJECT_DEFAULT = SERVICE_ROOT.parents[1]
+    RESOURCE_DEFAULT = PROJECT_DEFAULT
+
+PROJECT_ROOT = _environment_path(
+    "VIGORYSYNC_PROJECT_ROOT",
+    PROJECT_DEFAULT,
+)
+RESOURCE_ROOT = _environment_path(
+    "VIGORYSYNC_RESOURCE_ROOT",
+    RESOURCE_DEFAULT,
+)
+VLS_ROOT = _environment_path(
+    "VIGORYSYNC_VLS_ROOT",
+    SERVICE_ROOT / "vendor" / "vls",
+)
 VLS_BACKEND = VLS_ROOT / "web" / "backend"
 VLS_REPCHAIN = VLS_BACKEND / "app" / "repchain"
 

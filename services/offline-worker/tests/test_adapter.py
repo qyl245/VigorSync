@@ -4,6 +4,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
@@ -60,6 +61,32 @@ class OfflineWorkerAdapterTests(unittest.TestCase):
         if realtime_events is not None:
             payload["realtime_events_path"] = str(realtime_events)
         return payload
+
+    def test_environment_path_treats_blank_value_as_unset(self) -> None:
+        default = self.root / "default"
+        with patch.dict(
+            adapter.os.environ,
+            {"VIGORYSYNC_TEST_ROOT": "   "},
+            clear=False,
+        ):
+            resolved = adapter._environment_path(
+                "VIGORYSYNC_TEST_ROOT",
+                default,
+            )
+        self.assertEqual(default.resolve(), resolved)
+
+    def test_environment_path_uses_configured_value(self) -> None:
+        configured = self.root / "configured"
+        with patch.dict(
+            adapter.os.environ,
+            {"VIGORYSYNC_TEST_ROOT": str(configured)},
+            clear=False,
+        ):
+            resolved = adapter._environment_path(
+                "VIGORYSYNC_TEST_ROOT",
+                self.root / "default",
+            )
+        self.assertEqual(configured.resolve(), resolved)
 
     def test_internal_enqueue_is_authenticated_and_idempotent(self) -> None:
         session_dir = adapter._SESSION_ROOT / "s_0123456789abcdef01234567"

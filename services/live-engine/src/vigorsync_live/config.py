@@ -3,11 +3,30 @@
 from __future__ import annotations
 
 import os
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
 
-PROJECT_ROOT = Path(__file__).resolve().parents[4]
+def _environment_path(name: str, default: Path) -> Path:
+    value = os.getenv(name, "").strip()
+    return (
+        Path(value).expanduser().resolve()
+        if value
+        else default.expanduser().resolve()
+    )
+
+
+def _default_project_root() -> Path:
+    if getattr(sys, "frozen", False):
+        data_root = Path(os.getenv("LOCALAPPDATA") or Path.home()).resolve()
+        return data_root / "VigorSync"
+    return Path(__file__).resolve().parents[4]
+
+
+PROJECT_ROOT = _default_project_root()
+if not os.getenv("VIGORYSYNC_PROJECT_ROOT", "").strip():
+    os.environ["VIGORYSYNC_PROJECT_ROOT"] = str(PROJECT_ROOT)
 DEFAULT_CAMERA_INDEX = 1
 
 

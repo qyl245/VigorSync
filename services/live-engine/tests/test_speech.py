@@ -1,16 +1,19 @@
 from __future__ import annotations
 
 import sys
+import tempfile
 import threading
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 sys.path.insert(0, str(SRC))
 
 from vigorsync_live.cue_policy import CuePolicy, SpeechCue
+from vigorsync_live import speech as speech_module
 from vigorsync_live.speech import SpeechQueue
 from vigorsync_live.state_machine import FormAlert
 
@@ -132,6 +135,20 @@ class CuePolicyTests(unittest.TestCase):
             -1,
             target_policy.rep_milestone(9, 9, 2000).priority,
         )
+
+    def test_frozen_speech_script_uses_bundle_resources(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            with patch.object(sys, "_MEIPASS", temp, create=True):
+                with patch.object(sys, "frozen", True, create=True):
+                    path = speech_module._speech_script_path()
+        self.assertEqual(
+            Path(temp).resolve() / "scripts" / "system_speech_to_wav.ps1",
+            path,
+        )
+
+    def test_system_speech_helper_exists_in_source_tree(self) -> None:
+        path = speech_module._speech_script_path()
+        self.assertTrue(path.is_file(), path)
 
 
 class SpeechQueueTests(unittest.TestCase):

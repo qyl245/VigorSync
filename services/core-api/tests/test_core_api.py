@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import sys
 from contextlib import closing
@@ -18,6 +19,7 @@ from fastapi.testclient import TestClient
 SRC = Path(__file__).resolve().parents[1] / "src"
 sys.path.insert(0, str(SRC))
 
+from vigorsync_core import config as core_config
 from vigorsync_core.app import create_app
 from vigorsync_core.config import Settings
 from vigorsync_core.discovery import build_discovery_response
@@ -198,6 +200,18 @@ class CoreApiTests(unittest.TestCase):
 
     def tearDown(self) -> None:
         self.temp.cleanup()
+
+    def test_frozen_config_uses_local_data_without_source_parents(self) -> None:
+        with patch.dict(
+            os.environ,
+            {"LOCALAPPDATA": self.temp.name},
+            clear=False,
+        ), patch.object(sys, "frozen", True, create=True):
+            root = core_config._default_project_root()
+        self.assertEqual(
+            (Path(self.temp.name) / "VigorSync").resolve(),
+            root,
+        )
 
     def create_session(self) -> dict[str, Any]:
         response = self.client.post(
