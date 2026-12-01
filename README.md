@@ -46,7 +46,7 @@ python3 -m venv .venv
 ## M1 本机运行
 
 macOS 下可跳过下面的 Windows 手动步骤，直接使用 `scripts/*.command` 一键启停，详见
-[macOS 启动与调试](docs/09-macOS启动与调试.md)。
+[macOS 启动与调试](docs/06-macOS启动与调试.md)。
 
 首次安装 M1 依赖：
 
