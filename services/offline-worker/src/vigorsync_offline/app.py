@@ -119,8 +119,11 @@ def _require_internal(
 
 def _safe_source(value: str) -> Path:
     source = Path(value).expanduser().resolve()
+    # Resolve the root too: Windows may hand out 8.3 short paths (XIAOYA~1)
+    # while the source path resolves to the long form.
+    session_root = Path(_SESSION_ROOT).resolve()
     try:
-        source.relative_to(_SESSION_ROOT)
+        source.relative_to(session_root)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail="source_outside_session_root") from exc
     if not source.is_file():

@@ -60,6 +60,9 @@ const elements = {
   openReportButton: document.querySelector("#open-report-button"),
   latestReport: document.querySelector("#latest-report"),
   latestReportLink: document.querySelector("#latest-report-link"),
+  reportViewer: document.querySelector("#report-viewer"),
+  reportFrame: document.querySelector("#report-frame"),
+  reportBackButton: document.querySelector("#report-back-button"),
   restartButton: document.querySelector("#restart-button"),
 };
 
@@ -507,8 +510,9 @@ function handleMirrorMessage(message) {
       session_id: message.session_id,
     };
     attachSession(session).catch((error) => {
+      if (currentSession?.session_id !== session.session_id) return;
       setConnection("启动异常");
-      showAlert(error.message);
+      recoverFromFailedSession(error.message || "训练启动超时，请重试。");
     });
     return;
   }
@@ -540,6 +544,19 @@ function updateTrainingControls() {
   elements.stopButton.hidden = !training;
 }
 
+function sessionFailureMessage(payload) {
+  return (
+    payload?.error?.message ||
+    "训练启动失败，请检查镜端摄像头后重试。"
+  );
+}
+
+function recoverFromFailedSession(message) {
+  restart();
+  showSetup();
+  showSetupError(message);
+}
+
 function handleSessionState(sessionId, payload) {
   if (!currentSession || currentSession.session_id !== sessionId) return;
   const status = payload?.status;
@@ -559,10 +576,7 @@ function handleSessionState(sessionId, payload) {
     updateStopButton(status);
   } else if (status === "failed") {
     setConnection("发生错误");
-    showSummary(sessionId).catch((error) => {
-      restart();
-      showSetupError(error.message || "训练发生错误，请重新开始。");
-    });
+    recoverFromFailedSession(sessionFailureMessage(payload));
   } else if (status === "cancelled") {
     restart();
     showHome();
@@ -604,6 +618,19 @@ function applyReportReady(message) {
     firstIssue?.title || "本次未发现可靠问题";
 }
 
+function openReportViewer(url) {
+  if (!url) return;
+  elements.reportFrame.src = url;
+  elements.reportViewer.hidden = false;
+  elements.reportBackButton.focus();
+}
+
+function closeReportViewer() {
+  if (elements.reportViewer.hidden) return;
+  elements.reportViewer.hidden = true;
+  elements.reportFrame.src = "about:blank";
+}
+
 async function waitUntilReady(sessionId) {
   for (let attempt = 0; attempt < 120; attempt += 1) {
     if (currentSession?.session_id !== sessionId) return;
@@ -629,6 +656,7 @@ async function waitUntilReady(sessionId) {
 
 async function attachSession(session, { waitForReady = true } = {}) {
   if (!session?.session_id) return;
+  closeReportViewer();
   const changedSession = currentSession?.session_id !== session.session_id;
   const enteringTraining = changedSession || elements.trainingPanel.hidden;
   if (changedSession) {
@@ -691,7 +719,14 @@ async function syncCurrentSession() {
     const active = response.items?.find((item) => isLiveStatus(item.status));
     if (active) {
       const detail = await request(`/dev/v1/sessions/${active.session_id}`);
-      await attachSession(detail);
+      try {
+        await attachSession(detail);
+      } catch (error) {
+        if (currentSession?.session_id !== detail.session_id) return;
+        recoverFromFailedSession(
+          error.message || "无法恢复当前训练，请重新开始。",
+        );
+      }
       return;
     }
     if (!currentSession) {
@@ -914,6 +949,7 @@ async function showSummary(sessionId, detail = null) {
 
 function restart() {
   if (confirmResolver) settleConfirmation(false);
+  closeReportViewer();
   closeLiveSocket();
   currentSession = null;
   updateTrainingControls();
@@ -949,6 +985,20 @@ elements.restartButton.addEventListener("click", () => {
 });
 elements.homeOpenSetup.addEventListener("click", showSetup);
 elements.setupBackHome.addEventListener("click", showHome);
+elements.openReportButton.addEventListener("click", (event) => {
+  event.preventDefault();
+  openReportViewer(elements.openReportButton.href);
+});
+elements.latestReportLink.addEventListener("click", (event) => {
+  event.preventDefault();
+  openReportViewer(elements.latestReportLink.href);
+});
+elements.reportBackButton.addEventListener("click", closeReportViewer);
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !elements.reportViewer.hidden) {
+    closeReportViewer();
+  }
+});
 
 async function initializeMirror() {
   try {

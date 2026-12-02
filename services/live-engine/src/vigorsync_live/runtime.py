@@ -136,6 +136,7 @@ class SessionRuntime:
         self._pose_confidence_sum = 0.0
         self._pose_confidence_count = 0
         self._startup_timings: dict[str, float] = {}
+        self._camera_info: dict[str, Any] | None = None
 
         self._state_machine = StateMachine(
             request.exercise,
@@ -250,6 +251,11 @@ class SessionRuntime:
     def startup_timings(self) -> dict[str, float]:
         with self._status_lock:
             return dict(self._startup_timings)
+
+    @property
+    def camera_info(self) -> dict[str, Any] | None:
+        with self._status_lock:
+            return dict(self._camera_info) if self._camera_info else None
 
     @property
     def speech_status(self) -> dict[str, Any]:
@@ -397,7 +403,10 @@ class SessionRuntime:
             if self.request.video_path is None:
                 raise ValueError("video source requires video_path")
             return OpenCvVideoSource(self.request.video_path)
-        return OpenCvCameraSource(self.settings)
+        return OpenCvCameraSource(
+            self.settings,
+            cancel_event=self._stop_event,
+        )
 
     def _capture_loop(self) -> None:
         source = self._source()
@@ -413,6 +422,14 @@ class SessionRuntime:
                 "camera_open_ms",
                 (time.monotonic() - camera_open_started) * 1000,
             )
+            info = getattr(source, "info", None)
+            if callable(info):
+                with self._status_lock:
+                    self._camera_info = info()
+                self._record_startup_timing(
+                    "camera_first_frame_ms",
+                    float(getattr(source, "first_frame_ms", 0.0) or 0.0),
+                )
             first_frame = True
             while not self._stop_event.is_set():
                 frame = source.read()
@@ -460,7 +477,8 @@ class SessionRuntime:
                         pass
                     self._frame_queue.put_nowait(captured)
         except Exception as exc:
-            self._fail("camera_open_failed", str(exc))
+            if not self._stop_event.is_set():
+                self._fail("camera_open_failed", str(exc))
         finally:
             try:
                 source.close()
@@ -797,7 +815,13 @@ class SessionRuntime:
                 self._jpeg_condition.wait(timeout=timeout)
             return self._jpeg_version, self._latest_jpeg
 
-    def _emit_state(self, status: str, previous: str) -> None:
+    def _emit_state(
+        self,
+        status: str,
+        previous: str,
+        *,
+        error: dict[str, Any] | None = None,
+    ) -> None:
         elapsed_ms = int(
             (
                 time.monotonic()
@@ -809,11 +833,13 @@ class SessionRuntime:
             )
             * 1000
         )
-        self._emit(
-            "session.state",
-            {"status": status, "previous_status": previous},
-            max(0, elapsed_ms),
-        )
+        payload: dict[str, Any] = {
+            "status": status,
+            "previous_status": previous,
+        }
+        if error:
+            payload["error"] = dict(error)
+        self._emit("session.state", payload, max(0, elapsed_ms))
 
     def _emit(
         self,
@@ -859,10 +885,18 @@ class SessionRuntime:
             self._status = "failed"
             self._error = {"code": code, "message": message[:512]}
         self._stop_event.set()
+        error = dict(self._error) if self._error else None
         try:
-            self._emit_state("failed", previous)
+            self._emit_state("failed", previous, error=error)
         except Exception:
             pass
+        if self._core_reporter is not None:
+            self._core_reporter.submit(
+                "failed",
+                dict(self._latest_metrics),
+                int(float(self._latest_metrics.get("elapsed_s", 0)) * 1000),
+                error=error,
+            )
 
     def _join_threads(self) -> None:
         current = threading.current_thread()

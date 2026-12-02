@@ -47,6 +47,9 @@ python3 -m venv .venv
 
 ## M1 本机运行
 
+macOS 下可跳过下面的 Windows 手动步骤，直接使用 `scripts/*.command` 一键启停，详见
+[macOS 启动与调试](docs/06-macOS启动与调试.md)。
+
 首次安装 M1 依赖：
 
 ```powershell
@@ -69,8 +72,9 @@ $env:PYTHONPATH = "services\live-engine\src"
 .\.venv\Scripts\python.exe apps\mirror\server.py
 ```
 
-浏览器打开 `http://127.0.0.1:8080`。当前项目默认摄像头索引为 `1`（USB 彩色摄像头），
-可通过 `VIGORSYNC_CAMERA_INDEX` 覆盖；完整配置和开发/契约接口见
+浏览器打开 `http://127.0.0.1:8080`。项目优先使用索引 `1`（USB 彩色摄像头），若该索引
+不可用会自动回退到 `0–4` 中第一个可打开的摄像头；也可用 `VIGORSYNC_CAMERA_INDEX`
+指定优先索引。完整配置和开发/契约接口见
 [Live Engine 说明](services/live-engine/README.md)。
 
 也可以直接双击一键启动/关闭：

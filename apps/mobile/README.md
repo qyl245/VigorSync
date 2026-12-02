@@ -66,6 +66,16 @@ $env:ANDROID_HOME = "D:\app\Android\SDK"
 $env:FLUTTER_STORAGE_BASE_URL = "https://storage.flutter-io.cn"
 ```
 
+项目当前统一使用国内 pub 镜像，`pubspec.lock` 已固定镜像地址。需要手工刷新依赖时设置：
+
+```powershell
+$env:PUB_HOSTED_URL = "https://pub.flutter-io.cn"
+```
+
+`flutter pub get` 会把 `pubspec.lock` 中托管包的 `url` 字段统一改写为该镜像地址
+（包名与 sha256 不变，仅下载源不同）。团队统一使用该镜像，避免 lockfile 在两种源之间
+来回变动。
+
 `android/settings.gradle.kts` 已配置阿里云 Maven 与 Flutter 中国镜像。构建调试包：
 
 ```powershell

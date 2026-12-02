@@ -90,6 +90,22 @@ try {
     } else {
         Join-Path $projectRoot "dist\VigorSyncDesktop\VigorSyncDesktop.exe"
     }
+    # PyInstaller 会按 PATH 收集 _ssl.pyd 依赖，可能拿到 base Anaconda 的
+    # OpenSSL，导致 "DLL load failed while importing _ssl"。这里用目标环境
+    # Library\bin 中的同版本 DLL 覆盖。
+    $bundleInternal = Join-Path $projectRoot "dist\VigorSyncDesktop\_internal"
+    if ((-not $OneFile) -and (Test-Path -LiteralPath $bundleInternal)) {
+        foreach ($dll in @("libssl-3-x64.dll", "libcrypto-3-x64.dll")) {
+            $source = Join-Path $runtimeBin $dll
+            if (Test-Path -LiteralPath $source) {
+                Copy-Item `
+                    -LiteralPath $source `
+                    -Destination (Join-Path $bundleInternal $dll) `
+                    -Force
+            }
+        }
+        Write-Host "Patched OpenSSL runtime DLLs from $runtimeBin"
+    }
     Write-Host "Built: $target"
 }
 finally {
