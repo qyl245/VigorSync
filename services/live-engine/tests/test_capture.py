@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+import threading
+import time
 from dataclasses import replace
 
 import numpy as np
@@ -54,6 +56,8 @@ class FakeVideoCapture:
         if self.pending_frames > 0:
             self.pending_frames -= 1
             return True, FRAME.copy()
+        if self.plan.get((self.index, self.api)) == "no_frame_slow":
+            time.sleep(0.01)
         return False, None
 
 
@@ -160,6 +164,28 @@ def test_first_probe_frame_is_not_dropped() -> None:
     assert capture is not None
     assert capture.read_calls == 1  # 首次 read 直接复用探测帧
     source.close()
+
+
+def test_cancel_event_interrupts_first_frame_wait() -> None:
+    FakeVideoCapture.plan = {
+        (1, capture_mod.cv2.CAP_DSHOW): "no_frame_slow",
+    }
+    cancel = threading.Event()
+    source = OpenCvCameraSource(
+        _settings(camera_first_frame_timeout_s=5.0),
+        cancel_event=cancel,
+    )
+    timer = threading.Timer(0.05, cancel.set)
+    timer.start()
+    started = time.monotonic()
+    try:
+        with pytest.raises(FrameSourceError, match="cancelled"):
+            source.open()
+    finally:
+        timer.cancel()
+        source.close()
+
+    assert time.monotonic() - started < 1.0
 
 
 def test_all_attempts_fail_with_summary() -> None:
