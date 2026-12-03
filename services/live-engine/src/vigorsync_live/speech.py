@@ -7,7 +7,9 @@ import hashlib
 import heapq
 import json
 import logging
+import os
 import subprocess
+import sys
 import threading
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,6 +19,22 @@ from .cue_policy import SpeechCue
 
 
 logger = logging.getLogger("uvicorn.error")
+
+
+def _speech_script_path() -> Path:
+    configured_root = os.getenv("VIGORYSYNC_RESOURCE_ROOT", "").strip()
+    if configured_root:
+        root = Path(configured_root).expanduser().resolve()
+    elif getattr(sys, "frozen", False):
+        bundle_root = getattr(sys, "_MEIPASS", None)
+        root = (
+            Path(bundle_root).resolve()
+            if bundle_root
+            else Path(sys.executable).resolve().parent
+        )
+    else:
+        root = Path(__file__).resolve().parents[2]
+    return root / "scripts" / "system_speech_to_wav.ps1"
 
 
 class SpeechBackend(Protocol):
@@ -63,11 +81,7 @@ class SystemSpeechBackend:
         self.cache_dir = (
             project_root / "webdata" / "runtime" / "tts-cache"
         )
-        self.script_path = (
-            Path(__file__).resolve().parents[2]
-            / "scripts"
-            / "system_speech_to_wav.ps1"
-        )
+        self.script_path = _speech_script_path()
         self.voice = voice
         self.rate = rate
         self.volume = volume

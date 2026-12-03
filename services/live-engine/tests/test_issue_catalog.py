@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 sys.path.insert(0, str(SRC))
 
+from vigorsync_live import issue_catalog as catalog_module
 from vigorsync_live.issue_catalog import (
     catalog_for_exercise,
     issue_for,
@@ -17,6 +20,13 @@ from vigorsync_live.issue_catalog import (
 
 
 class IssueCatalogTests(unittest.TestCase):
+    def test_frozen_resource_root_uses_bundle_directory(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            with patch.object(sys, "_MEIPASS", temp, create=True):
+                with patch.object(sys, "frozen", True, create=True):
+                    root = catalog_module._default_resource_root()
+        self.assertEqual(Path(temp).resolve(), root)
+
     def test_catalog_contains_all_live_and_offline_codes(self) -> None:
         catalog = load_issue_catalog()
         self.assertEqual(21, len(catalog))
