@@ -30,7 +30,7 @@ manager = SessionManager(settings)
 
 
 class SessionStartPayload(BaseModel):
-    exercise: Literal["squat", "pushup"]
+    exercise: Literal["squat", "pushup", "plank"]
     view: Literal[
         "front",
         "rear",

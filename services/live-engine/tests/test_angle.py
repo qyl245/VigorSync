@@ -11,6 +11,7 @@ sys.path.insert(0, str(SRC))
 from vigorsync_live.angle import (
     Landmark,
     calculate_primary_angle,
+    plank_posture_valid,
     pushup_posture_valid,
 )
 
@@ -83,6 +84,49 @@ class AngleTests(unittest.TestCase):
         landmarks[28] = Landmark(28, 0.5, 0.7, 0.0, 0.99)
         self.assertFalse(
             pushup_posture_valid(landmarks, "side_left", 640, 480)
+        )
+
+
+class PlankPostureTests(unittest.TestCase):
+    def _base(self) -> list[Landmark]:
+        return [
+            Landmark(index, 0.5, 0.5, 0.0, 0.99)
+            for index in range(33)
+        ]
+
+    def test_plank_hold_accepts_horizontal_body_with_bent_elbow(self) -> None:
+        landmarks = self._base()
+        landmarks[11] = Landmark(11, 0.60, 0.40, 0.0, 0.99)
+        landmarks[13] = Landmark(13, 0.60, 0.60, 0.0, 0.99)
+        landmarks[15] = Landmark(15, 0.80, 0.60, 0.0, 0.99)
+        landmarks[27] = Landmark(27, 0.20, 0.48, 0.0, 0.99)
+        self.assertTrue(
+            plank_posture_valid(landmarks, "side_left", 640, 480)
+        )
+
+    def test_plank_hold_rejects_standing_or_straight_arm(self) -> None:
+        standing = self._base()
+        standing[11] = Landmark(11, 0.50, 0.30, 0.0, 0.99)
+        standing[13] = Landmark(13, 0.50, 0.50, 0.0, 0.99)
+        standing[15] = Landmark(15, 0.50, 0.70, 0.0, 0.99)
+        standing[27] = Landmark(27, 0.50, 0.90, 0.0, 0.99)
+        self.assertFalse(
+            plank_posture_valid(standing, "side_left", 640, 480)
+        )
+
+        straight_arm = self._base()
+        straight_arm[11] = Landmark(11, 0.60, 0.40, 0.0, 0.99)
+        straight_arm[13] = Landmark(13, 0.40, 0.40, 0.0, 0.99)
+        straight_arm[15] = Landmark(15, 0.20, 0.40, 0.0, 0.99)
+        straight_arm[27] = Landmark(27, 0.20, 0.48, 0.0, 0.99)
+        self.assertFalse(
+            plank_posture_valid(straight_arm, "side_left", 640, 480)
+        )
+
+    def test_plank_hold_rejects_non_side_view(self) -> None:
+        landmarks = self._base()
+        self.assertFalse(
+            plank_posture_valid(landmarks, "front", 640, 480)
         )
 
 

@@ -91,6 +91,7 @@
               <select id="exercise" name="exercise">
                 <option value="squat">深蹲</option>
                 <option value="pushup">俯卧撑</option>
+                <option value="plank">平板支撑</option>
               </select>
             </label>
             <label>
@@ -105,7 +106,7 @@
               </select>
             </label>
             <label>
-              <span>目标次数</span>
+              <span id="target-reps-label">目标次数</span>
               <input id="target-reps" name="target_reps" type="number" min="1" max="500" value="12" />
             </label>
           </div>
@@ -175,12 +176,12 @@
 
         <section class="rep-cluster" aria-label="动作次数">
           <div class="rep-heading">
-            <span>REPETITIONS</span>
+            <span id="rep-heading">REPETITIONS</span>
             <span id="target-progress-text">0 / 12</span>
           </div>
           <div class="rep-reading">
             <strong id="rep-count">0</strong>
-            <span>次</span>
+            <span id="rep-unit">次</span>
           </div>
           <div class="target-track">
             <span id="target-progress" class="target-progress"></span>
@@ -220,7 +221,7 @@
         </div>
         <div class="summary-card">
           <div class="summary-grid">
-            <div><span>完成次数</span><strong id="summary-reps">0</strong></div>
+            <div><span id="summary-reps-label">完成次数</span><strong id="summary-reps">0</strong></div>
             <div><span>训练时长</span><strong id="summary-duration">00:00</strong></div>
             <div><span>平均置信度</span><strong id="summary-confidence">--</strong></div>
             <div><span>推理帧率</span><strong id="summary-fps">--</strong></div>

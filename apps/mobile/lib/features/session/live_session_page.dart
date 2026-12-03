@@ -29,7 +29,13 @@ class _LiveSessionPageState extends State<LiveSessionPage> {
   String? _latestAlert;
   bool _closing = false;
 
-  String get _exerciseName => _session.exercise == 'squat' ? '深蹲' : '俯卧撑';
+  bool get _isHold => _session.exercise == 'plank';
+  String get _exerciseName {
+    if (_session.exercise == 'squat') return '深蹲';
+    if (_session.exercise == 'plank') return '平板支撑';
+    return '俯卧撑';
+  }
+
   String get _jointName => _session.exercise == 'squat' ? '膝关节角' : '肘关节角';
   bool get _isPreparing =>
       _session.status == 'created' || _session.status == 'preparing';
@@ -276,8 +282,12 @@ class _LiveSessionPageState extends State<LiveSessionPage> {
           backgroundColor: context.vigor.elevated,
           title: const Text('训练已结束'),
           content: Text(
-            '完成 ${_metrics.reps} 次，训练数据已保存。\n'
-            '状态：${_statusLabel(updated.status)}',
+            _isHold
+                ? '坚持 ${_formatDuration(_metrics.elapsedSeconds)}，'
+                    '训练数据已保存。\n'
+                    '状态：${_statusLabel(updated.status)}'
+                : '完成 ${_metrics.reps} 次，训练数据已保存。\n'
+                    '状态：${_statusLabel(updated.status)}',
           ),
           actions: [
             FilledButton(
@@ -312,8 +322,17 @@ class _LiveSessionPageState extends State<LiveSessionPage> {
     final theme = Theme.of(context);
     final palette = context.vigor;
     final compact = MediaQuery.sizeOf(context).height < 720;
-    final progress = (_metrics.reps / _session.targetReps).clamp(0.0, 1.0);
-    final targetHit = _metrics.reps >= _session.targetReps;
+    final target = _session.targetReps;
+    final progress = _isHold
+        ? (target <= 0
+              ? 0.0
+              : (_metrics.elapsedSeconds / target).clamp(0.0, 1.0))
+        : (target <= 0
+              ? 0.0
+              : (_metrics.reps / target).clamp(0.0, 1.0));
+    final targetHit = _isHold
+        ? _metrics.elapsedSeconds >= target
+        : _metrics.reps >= target;
     return Scaffold(
       body: VigorPage(
         child: SafeArea(
@@ -355,16 +374,17 @@ class _LiveSessionPageState extends State<LiveSessionPage> {
                   ],
                 ),
                 const Spacer(),
-                Text(
-                  _formatDuration(_metrics.elapsedSeconds),
-                  style: TextStyle(
-                    color: palette.muted,
-                    fontSize: 18,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: 2,
-                    fontFeatures: [FontFeature.tabularFigures()],
+                if (!_isHold)
+                  Text(
+                    _formatDuration(_metrics.elapsedSeconds),
+                    style: TextStyle(
+                      color: palette.muted,
+                      fontSize: 18,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: 2,
+                      fontFeatures: [FontFeature.tabularFigures()],
+                    ),
                   ),
-                ),
                 SizedBox(height: compact ? 10 : 22),
                 SizedBox(
                   width: compact ? 210 : 260,
@@ -387,12 +407,16 @@ class _LiveSessionPageState extends State<LiveSessionPage> {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Text(
-                            '${_metrics.reps}',
+                            _isHold
+                                ? _formatDuration(_metrics.elapsedSeconds)
+                                : '${_metrics.reps}',
                             style: TextStyle(
-                              fontSize: compact ? 88 : 112,
+                              fontSize: _isHold
+                                  ? (compact ? 56 : 68)
+                                  : (compact ? 88 : 112),
                               height: 0.85,
                               fontWeight: FontWeight.w800,
-                              letterSpacing: -7,
+                              letterSpacing: _isHold ? -1 : -7,
                               fontFeatures: const [
                                 FontFeature.tabularFigures(),
                               ],
@@ -400,7 +424,9 @@ class _LiveSessionPageState extends State<LiveSessionPage> {
                           ),
                           const SizedBox(height: 8),
                           Text(
-                            '目标 ${_session.targetReps} 次',
+                            _isHold
+                                ? '目标 ${_session.targetReps} 秒'
+                                : '目标 ${_session.targetReps} 次',
                             style: TextStyle(
                               color: palette.muted,
                               fontSize: 12,

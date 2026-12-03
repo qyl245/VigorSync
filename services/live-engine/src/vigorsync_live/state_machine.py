@@ -28,6 +28,8 @@ class Thresholds:
     rep_cooldown_s: float = 0.35
 
 
+HOLD_EXERCISES = {"plank"}
+
 SIDE_THRESHOLDS = {
     "squat": Thresholds(
         up_enter=148.0,
@@ -116,7 +118,10 @@ class StateMachine:
     _confidence_count: int = field(default=0, init=False)
 
     def __post_init__(self) -> None:
-        if self.exercise not in SIDE_THRESHOLDS:
+        if (
+            self.exercise not in SIDE_THRESHOLDS
+            and self.exercise not in HOLD_EXERCISES
+        ):
             raise ValueError(f"unsupported exercise: {self.exercise}")
         if not 0.0 <= self.min_confidence <= 1.0:
             raise ValueError("min_confidence must be in [0, 1]")
@@ -165,6 +170,8 @@ class StateMachine:
         confidence: float,
         posture_valid: bool = True,
     ) -> list[RepCompleted | FormAlert]:
+        if self.exercise in HOLD_EXERCISES:
+            return []
         if self.paused or angle is None or confidence < self.min_confidence:
             return []
 
@@ -275,7 +282,7 @@ class StateMachine:
                     FormAlert(
                         code=code,
                         severity=severity,
-                        message=issue.short_cue,
+                        message=issue.title,
                         confidence=round(
                             min(
                                 1.0,
@@ -296,6 +303,8 @@ class StateMachine:
         return events
 
     def display_phase(self) -> Phase:
+        if self.exercise in HOLD_EXERCISES:
+            return Phase.UNKNOWN
         if self._smoothed is None or self._phase is Phase.UNKNOWN:
             return Phase.UNKNOWN
         thresholds = self.thresholds

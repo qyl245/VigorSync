@@ -56,7 +56,7 @@ def load_issue_catalog(
     schema = _read_json(issues_root / "schema.json")
     validator = Draft202012Validator(schema)
     catalog: dict[str, IssueDefinition] = {}
-    for exercise in ("squat", "pushup"):
+    for exercise in ("squat", "pushup", "plank"):
         path = issues_root / f"{exercise}.json"
         payload = _read_json(path)
         errors = sorted(
@@ -128,7 +128,7 @@ def live_speech_texts(
     project_root: str | None = None,
 ) -> tuple[str, ...]:
     texts = {
-        issue.short_cue
+        issue.title
         for issue in load_issue_catalog(project_root).values()
         if issue.live_supported
     }

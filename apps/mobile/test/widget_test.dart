@@ -448,6 +448,9 @@ void main() {
     expect(formatted, startsWith('今天 '));
     expect(formatted, isNot(contains('Z')));
     expect(formatSessionDuration(65), '1 分 5 秒');
+    expect(formatSessionClock(65), '01:05');
+    expect(formatSessionClock(0), '00:00');
+    expect(formatSessionClock(null), '--');
     expect(sessionStatusLabel('analyzing'), '分析中');
     expect(sessionViewLabel('side_right'), '右侧');
   });

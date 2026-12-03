@@ -93,6 +93,38 @@ class FakePose:
         return None
 
 
+class PlankFakePose:
+    def __init__(self, hold_after_ms: int = 800) -> None:
+        self.hold_after_ms = hold_after_ms
+
+    def process(self, frame, frame_index: int, t_ms: int) -> PoseFrame:
+        del frame, frame_index
+        holding = t_ms >= self.hold_after_ms
+        landmarks = [
+            Landmark(index, 0.5, 0.5, 0.0, 0.95)
+            for index in range(33)
+        ]
+        if holding:
+            landmarks[11] = Landmark(11, 0.60, 0.40, 0.0, 0.95)
+            landmarks[13] = Landmark(13, 0.60, 0.60, 0.0, 0.95)
+            landmarks[15] = Landmark(15, 0.80, 0.60, 0.0, 0.95)
+            landmarks[27] = Landmark(27, 0.20, 0.48, 0.0, 0.95)
+        else:
+            landmarks[11] = Landmark(11, 0.50, 0.30, 0.0, 0.95)
+            landmarks[13] = Landmark(13, 0.50, 0.50, 0.0, 0.95)
+            landmarks[15] = Landmark(15, 0.50, 0.70, 0.0, 0.95)
+            landmarks[27] = Landmark(27, 0.50, 0.90, 0.0, 0.95)
+        return PoseFrame(
+            detected=True,
+            confidence=0.95,
+            landmarks=tuple(landmarks),
+            angle=AngleObservation(90.0, 0.95, 90.0, 90.0),
+        )
+
+    def close(self) -> None:
+        return None
+
+
 class RecordingSpeechBackend:
     name = "recording-test"
 
@@ -345,6 +377,64 @@ class RuntimeTests(unittest.TestCase):
             time.sleep(0.2)
             result = runtime.stop()
             self.assertGreater(result["summary"]["elapsed_s"], paused_later + 0.1)
+
+    def test_plank_timer_counts_only_hold_time(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            settings = Settings(
+                project_root=root,
+                session_root=root / "sessions",
+                host="127.0.0.1",
+                port=8020,
+                camera_index=0,
+                camera_width=64,
+                camera_height=48,
+                camera_fps=30,
+                camera_backend="auto",
+                jpeg_quality=80,
+                pose_model_complexity=0,
+                min_visibility=0.5,
+                metric_hz=5,
+                internal_token=None,
+                enable_dev_api=True,
+                allowed_origins=(),
+                inference_fps=120.0,
+                preview_fps=15.0,
+            )
+            request = SessionRequest(
+                session_id="s_plank_hold_test",
+                exercise="plank",
+                view="side_left",
+                target_reps=60,
+                session_dir=root / "sessions" / "s_plank_hold_test",
+                source_kind="video",
+            )
+            runtime = SessionRuntime(
+                request,
+                settings,
+                source_factory=lambda: BurstSource(count=1000),
+                estimator_factory=lambda: PlankFakePose(hold_after_ms=800),
+                recording_fps=30,
+            )
+            runtime.start()
+            deadline = time.monotonic() + 3
+            while runtime.status != "active" and time.monotonic() < deadline:
+                time.sleep(0.02)
+            time.sleep(0.4)
+            standing_elapsed = runtime.latest_metrics["elapsed_s"]
+            self.assertLess(standing_elapsed, 0.2)
+
+            time.sleep(1.2)
+            result = runtime.stop()
+            hold_elapsed = result["summary"]["elapsed_s"]
+            self.assertGreater(hold_elapsed, 0.4)
+            self.assertLess(hold_elapsed, 1.4)
+            summary = json.loads(
+                Path(result["artifacts"]["summary_path"]).read_text(
+                    encoding="utf-8"
+                )
+            )
+            self.assertAlmostEqual(summary["duration_s"], hold_elapsed, places=1)
 
     def test_runtime_speaks_target_milestone_and_disables_on_stop(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
