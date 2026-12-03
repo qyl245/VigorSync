@@ -106,7 +106,19 @@ class _LiveSessionPageState extends State<LiveSessionPage> {
     } else if (type == 'session.state') {
       final status = payload['status'] as String?;
       if (status != null) {
-        setState(() => _session = _session.copyWith(status: status));
+        final rawError = payload['error'];
+        final error = rawError is Map
+            ? Map<String, dynamic>.from(rawError)
+            : _session.error;
+        setState(() {
+          _session = _session.copyWith(status: status, error: error);
+          if (status == 'failed') {
+            final message = error?['message'];
+            if (message is String && message.isNotEmpty) {
+              _latestAlert = message;
+            }
+          }
+        });
       }
     } else if (type == 'form.alert') {
       setState(() => _latestAlert = payload['message'] as String?);

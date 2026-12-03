@@ -285,9 +285,18 @@ class CoreApiTests(unittest.TestCase):
 
         cached_app = create_app(settings, self.live, self.offline)
         FakeWeatherClient.error = RuntimeError("provider offline")
+
+        class StaleLoop:
+            @staticmethod
+            def time() -> float:
+                return 3601.0
+
         with patch(
             "vigorsync_core.app.httpx.AsyncClient",
             FakeWeatherClient,
+        ), patch(
+            "vigorsync_core.app.asyncio.get_running_loop",
+            return_value=StaleLoop(),
         ):
             with TestClient(cached_app) as client:
                 cached_response = client.get("/dev/v1/weather")

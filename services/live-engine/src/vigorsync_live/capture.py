@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -39,6 +40,7 @@ class FrameSource(Protocol):
 @dataclass(slots=True)
 class OpenCvCameraSource:
     settings: Settings
+    cancel_event: threading.Event | None = None
     active_index: int | None = field(init=False, default=None)
     active_backend: str | None = field(init=False, default=None)
     actual_width: int = field(init=False, default=0)
@@ -79,11 +81,16 @@ class OpenCvCameraSource:
         started = time.monotonic()
         deadline = started + timeout_s
         while time.monotonic() < deadline:
+            if self._cancelled():
+                raise FrameSourceError("camera open cancelled")
             ok, frame = capture.read()
             if ok and frame is not None and getattr(frame, "size", 0):
                 return frame, (time.monotonic() - started) * 1000
             time.sleep(0.02)
         return None, (time.monotonic() - started) * 1000
+
+    def _cancelled(self) -> bool:
+        return bool(self.cancel_event and self.cancel_event.is_set())
 
     def open(self) -> None:
         preferred = self.settings.camera_index
@@ -97,6 +104,8 @@ class OpenCvCameraSource:
         backends = self._backend_order()
         for backend_index, backend in enumerate(backends):
             for index in index_candidates:
+                if self._cancelled():
+                    raise FrameSourceError("camera open cancelled")
                 started = time.monotonic()
                 capture = self._open_capture(index, backend)
                 attempt: dict[str, Any] = {"index": index, "backend": backend}
@@ -111,10 +120,14 @@ class OpenCvCameraSource:
                 frame: np.ndarray | None = None
                 first_frame_ms = 0.0
                 if first_frame_timeout > 0:
-                    frame, first_frame_ms = self._read_first_frame(
-                        capture,
-                        first_frame_timeout,
-                    )
+                    try:
+                        frame, first_frame_ms = self._read_first_frame(
+                            capture,
+                            first_frame_timeout,
+                        )
+                    except Exception:
+                        capture.release()
+                        raise
                     if frame is None:
                         capture.release()
                         attempt["result"] = "no_frame"

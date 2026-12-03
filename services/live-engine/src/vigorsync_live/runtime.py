@@ -440,7 +440,10 @@ class SessionRuntime:
             if self.request.video_path is None:
                 raise ValueError("video source requires video_path")
             return OpenCvVideoSource(self.request.video_path)
-        return OpenCvCameraSource(self.settings)
+        return OpenCvCameraSource(
+            self.settings,
+            cancel_event=self._stop_event,
+        )
 
     def _capture_loop(self) -> None:
         source = self._source()
@@ -511,7 +514,8 @@ class SessionRuntime:
                         pass
                     self._frame_queue.put_nowait(captured)
         except Exception as exc:
-            self._fail("camera_open_failed", str(exc))
+            if not self._stop_event.is_set():
+                self._fail("camera_open_failed", str(exc))
         finally:
             try:
                 source.close()
