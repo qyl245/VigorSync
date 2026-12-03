@@ -16,9 +16,9 @@ import env_file  # noqa: E402
 
 SAMPLE = """
 # 注释行
-VIGORYSYNC_CAMERA_INDEX=2
-export VIGORYSYNC_CAMERA_BACKEND="msmf"
-VIGORYSYNC_WEATHER_LOCATION='深圳'
+VIGORSYNC_CAMERA_INDEX=2
+export VIGORSYNC_CAMERA_BACKEND="msmf"
+VIGORSYNC_WEATHER_LOCATION='深圳'
 EMPTY_VALUE=
 INVALID_LINE
 """
@@ -30,9 +30,9 @@ def test_parse_env_file_supports_comments_quotes_and_chinese(tmp_path: Path) -> 
 
     settings = env_file.parse_env_file(path)
 
-    assert settings["VIGORYSYNC_CAMERA_INDEX"] == "2"
-    assert settings["VIGORYSYNC_CAMERA_BACKEND"] == "msmf"
-    assert settings["VIGORYSYNC_WEATHER_LOCATION"] == "深圳"
+    assert settings["VIGORSYNC_CAMERA_INDEX"] == "2"
+    assert settings["VIGORSYNC_CAMERA_BACKEND"] == "msmf"
+    assert settings["VIGORSYNC_WEATHER_LOCATION"] == "深圳"
     assert settings["EMPTY_VALUE"] == ""
     assert "INVALID_LINE" not in settings
 
@@ -43,8 +43,8 @@ def test_load_env_files_keeps_existing_environment(
 ) -> None:
     path = tmp_path / "machine.env"
     path.write_text(SAMPLE, encoding="utf-8")
-    monkeypatch.setenv("VIGORYSYNC_CAMERA_INDEX", "1")
-    monkeypatch.delenv("VIGORYSYNC_WEATHER_LOCATION", raising=False)
+    monkeypatch.setenv("VIGORSYNC_CAMERA_INDEX", "1")
+    monkeypatch.delenv("VIGORSYNC_WEATHER_LOCATION", raising=False)
 
     results = env_file.load_env_files([path])
 
@@ -52,8 +52,8 @@ def test_load_env_files_keeps_existing_environment(
     assert results[0].skipped == 1
     import os
 
-    assert os.environ["VIGORYSYNC_CAMERA_INDEX"] == "1"
-    assert os.environ["VIGORYSYNC_WEATHER_LOCATION"] == "深圳"
+    assert os.environ["VIGORSYNC_CAMERA_INDEX"] == "1"
+    assert os.environ["VIGORSYNC_WEATHER_LOCATION"] == "深圳"
 
 
 def test_load_env_files_override_replaces_environment(
@@ -62,13 +62,13 @@ def test_load_env_files_override_replaces_environment(
 ) -> None:
     path = tmp_path / "machine.env"
     path.write_text(SAMPLE, encoding="utf-8")
-    monkeypatch.setenv("VIGORYSYNC_CAMERA_INDEX", "1")
+    monkeypatch.setenv("VIGORSYNC_CAMERA_INDEX", "1")
 
     env_file.load_env_files([path], override=True)
 
     import os
 
-    assert os.environ["VIGORYSYNC_CAMERA_INDEX"] == "2"
+    assert os.environ["VIGORSYNC_CAMERA_INDEX"] == "2"
 
 
 def test_missing_file_is_skipped_silently(tmp_path: Path) -> None:

@@ -40,7 +40,7 @@ vendor/vls/schemas/        分析输出契约
 
 ```powershell
 $env:PYTHONPATH = "services\offline-worker\src"
-$env:VIGORYSYNC_SESSION_ROOT = "$PWD\webdata\sessions"
+$env:VIGORSYNC_SESSION_ROOT = "$PWD\webdata\sessions"
 $env:VLS_WEBDATA_ROOT = "$PWD\webdata\offline"
 .\.venv\Scripts\python.exe -m vigorsync_offline
 ```

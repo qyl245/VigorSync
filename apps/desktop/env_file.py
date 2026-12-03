@@ -15,7 +15,7 @@ from pathlib import Path
 LOGGER = logging.getLogger(__name__)
 
 ENV_FILE_NAME = "machine.env"
-ENV_FILE_ENV_VAR = "VIGORYSYNC_ENV_FILE"
+ENV_FILE_ENV_VAR = "VIGORSYNC_ENV_FILE"
 
 _KEY_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _QUOTES = ("'", '"')

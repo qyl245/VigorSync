@@ -25,8 +25,8 @@ def _default_project_root() -> Path:
 
 
 PROJECT_ROOT = _default_project_root()
-if not os.getenv("VIGORYSYNC_PROJECT_ROOT", "").strip():
-    os.environ["VIGORYSYNC_PROJECT_ROOT"] = str(PROJECT_ROOT)
+if not os.getenv("VIGORSYNC_PROJECT_ROOT", "").strip():
+    os.environ["VIGORSYNC_PROJECT_ROOT"] = str(PROJECT_ROOT)
 DEFAULT_CAMERA_INDEX = 1
 
 
@@ -196,11 +196,11 @@ class Settings:
                 0.0,
                 min(
                     30.0,
-                    _env_float("VIGORYSYNC_CAMERA_FIRST_FRAME_TIMEOUT_S", 3.0),
+                    _env_float("VIGORSYNC_CAMERA_FIRST_FRAME_TIMEOUT_S", 3.0),
                 ),
             ),
             camera_backend_fallback=_env_bool(
-                "VIGORYSYNC_CAMERA_BACKEND_FALLBACK",
+                "VIGORSYNC_CAMERA_BACKEND_FALLBACK",
                 False,
             ),
         )

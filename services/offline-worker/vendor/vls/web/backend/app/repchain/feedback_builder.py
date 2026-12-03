@@ -1509,7 +1509,7 @@ def render_card_frames(
 MOTION_TRACE_SCRIPT = r"""
 (() => {
   const data = __MOTION_DATA__;
-  window.__VIGORYSYNC_PROCESS_METRICS__ = data?.process_metrics || null;
+  window.__VIGORSYNC_PROCESS_METRICS__ = data?.process_metrics || null;
   const canvas = document.getElementById('motion-canvas');
   const stage = document.getElementById('motion-stage');
   const empty = document.getElementById('motion-empty');
@@ -2141,7 +2141,7 @@ def build_process_metric_cards(motion: dict[str, Any] | None) -> str:
 
 PROCESS_METRICS_SCRIPT = r"""
 (() => {
-  const payload = window.__VIGORYSYNC_PROCESS_METRICS__ || null;
+  const payload = window.__VIGORSYNC_PROCESS_METRICS__ || null;
   const cards = [...document.querySelectorAll('[data-process-metric]')];
   const media = document.getElementById('player');
   if (!cards.length) return;
@@ -2516,7 +2516,7 @@ PROCESS_METRICS_SCRIPT = r"""
 
 TRAJECTORY_CHART_SCRIPT = r"""
 (() => {
-  const data = window.__VIGORYSYNC_TRAJECTORY__ || null;
+  const data = window.__VIGORSYNC_TRAJECTORY__ || null;
   const stage = document.getElementById('trajectory-stage');
   const canvas = document.getElementById('trajectory-canvas');
   const tip = document.getElementById('trajectory-tip');
@@ -2837,7 +2837,7 @@ def build_trajectory_section(
 <div class="trajectory-legend" id="trajectory-legend"><span class="trajectory-key is-template"><i class="swatch"></i>标准模板</span>{chips}</div>
 <p class="process-footnote">曲线按 DTW 对齐到标准动作的进度轴，仅用于形态对照，不输出评分、相似度或问题判定。不同视角的对比不会生成，左侧与右侧侧视按同一动作处理。<br>节奏差异触边：{html.escape(band_text)}；被排除 rep：{html.escape(excluded_text)}。</p>
 <p class="process-footnote"><a class="trajectory-download" href="trajectory/overlay.json" download>下载对比数据（overlay.json）</a></p>
-<script>window.__VIGORYSYNC_TRAJECTORY__={payload_json};</script>
+<script>window.__VIGORSYNC_TRAJECTORY__={payload_json};</script>
 <script>{TRAJECTORY_CHART_SCRIPT}</script>
 </section>
 """

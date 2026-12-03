@@ -25,8 +25,8 @@ def _default_project_root() -> Path:
 
 
 PROJECT_ROOT = _default_project_root()
-if not os.getenv("VIGORYSYNC_PROJECT_ROOT", "").strip():
-    os.environ["VIGORYSYNC_PROJECT_ROOT"] = str(PROJECT_ROOT)
+if not os.getenv("VIGORSYNC_PROJECT_ROOT", "").strip():
+    os.environ["VIGORSYNC_PROJECT_ROOT"] = str(PROJECT_ROOT)
 
 
 def _env_bool(name: str, default: bool) -> bool:
@@ -101,17 +101,17 @@ class Settings:
                 "http://127.0.0.1:8030",
             ).rstrip("/"),
             offline_internal_token=os.getenv(
-                "VIGORYSYNC_OFFLINE_INTERNAL_TOKEN",
+                "VIGORSYNC_OFFLINE_INTERNAL_TOKEN",
                 "vigorsync-offline-dev",
             ),
             offline_data_root=Path(
                 os.getenv(
-                    "VIGORYSYNC_OFFLINE_DATA_ROOT",
+                    "VIGORSYNC_OFFLINE_DATA_ROOT",
                     str(webdata / "offline"),
                 )
             ).resolve(),
             offline_analysis_enabled=_env_bool(
-                "VIGORYSYNC_OFFLINE_ANALYSIS_ENABLED",
+                "VIGORSYNC_OFFLINE_ANALYSIS_ENABLED",
                 True,
             ),
             mirror_token=os.getenv(
@@ -131,16 +131,16 @@ class Settings:
                 os.getenv("VIGORSYNC_WEATHER_LOCATION") or "深圳"
             ),
             weather_ip_geolocation=_env_bool(
-                "VIGORYSYNC_WEATHER_IP_GEOLOCATION",
+                "VIGORSYNC_WEATHER_IP_GEOLOCATION",
                 True,
             ),
             discovery_enabled=os.getenv(
-                "VIGORYSYNC_DISCOVERY_ENABLED",
+                "VIGORSYNC_DISCOVERY_ENABLED",
                 "1",
             ).strip().lower()
             not in {"0", "false", "no", "off"},
-            discovery_port=int(os.getenv("VIGORYSYNC_DISCOVERY_PORT", "8765")),
-            mirror_name=os.getenv("VIGORYSYNC_MIRROR_NAME", "VigorSync Mirror"),
+            discovery_port=int(os.getenv("VIGORSYNC_DISCOVERY_PORT", "8765")),
+            mirror_name=os.getenv("VIGORSYNC_MIRROR_NAME", "VigorSync Mirror"),
         )
 
     def ensure_directories(self) -> None:

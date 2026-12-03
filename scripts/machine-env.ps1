@@ -7,8 +7,8 @@ function Import-VigorSyncMachineEnv {
     )
 
     $candidates = @()
-    if ($env:VIGORYSYNC_ENV_FILE) {
-        $candidates += $env:VIGORYSYNC_ENV_FILE
+    if ($env:VIGORSYNC_ENV_FILE) {
+        $candidates += $env:VIGORSYNC_ENV_FILE
     }
     else {
         $candidates += Join-Path $ProjectRoot "config\machine.env"
