@@ -107,6 +107,30 @@ class Database:
                 );
                 CREATE INDEX IF NOT EXISTS idx_weekly_plans_weekday_order
                 ON weekly_plans (weekday, sort_order);
+                CREATE TABLE IF NOT EXISTS session_artifacts (
+                    session_id TEXT NOT NULL,
+                    artifact_id TEXT NOT NULL,
+                    root TEXT NOT NULL,
+                    rel_path TEXT NOT NULL,
+                    size_bytes INTEGER,
+                    state TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    verified_at TEXT,
+                    PRIMARY KEY (session_id, artifact_id)
+                );
+                CREATE INDEX IF NOT EXISTS idx_session_artifacts_state
+                ON session_artifacts (state);
+                CREATE TABLE IF NOT EXISTS pending_deletions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    session_id TEXT NOT NULL,
+                    root TEXT NOT NULL,
+                    rel_path TEXT NOT NULL,
+                    attempts INTEGER NOT NULL DEFAULT 0,
+                    next_attempt_at TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_pending_deletions_due
+                ON pending_deletions (next_attempt_at);
                 """
             )
             columns = {
@@ -869,7 +893,116 @@ class Database:
                 )
         return self.list_weekly_plans()
 
-    def delete_session(self, session_id: str) -> None:
+    def register_artifact(
+        self,
+        *,
+        session_id: str,
+        artifact_id: str,
+        root: str,
+        rel_path: str,
+        size_bytes: int | None = None,
+        state: str = "ready",
+    ) -> dict[str, Any]:
+        now = utc_now()
+        with self._lock, self._connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO session_artifacts (
+                    session_id, artifact_id, root, rel_path, size_bytes,
+                    state, created_at, verified_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(session_id, artifact_id) DO UPDATE SET
+                    root = excluded.root,
+                    rel_path = excluded.rel_path,
+                    size_bytes = excluded.size_bytes,
+                    state = excluded.state,
+                    verified_at = excluded.verified_at
+                """,
+                (
+                    session_id,
+                    artifact_id,
+                    root,
+                    rel_path,
+                    size_bytes,
+                    state,
+                    now,
+                    now if state == "ready" else None,
+                ),
+            )
+            row = connection.execute(
+                """
+                SELECT * FROM session_artifacts
+                WHERE session_id = ? AND artifact_id = ?
+                """,
+                (session_id, artifact_id),
+            ).fetchone()
+        return self._artifact_row(row)
+
+    def list_artifacts(self, session_id: str) -> list[dict[str, Any]]:
+        with self._lock, self._connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT * FROM session_artifacts
+                WHERE session_id = ?
+                ORDER BY created_at ASC
+                """,
+                (session_id,),
+            ).fetchall()
+        return [self._artifact_row(row) for row in rows]
+
+    def list_artifacts_by_state(
+        self,
+        state: str,
+        *,
+        limit: int = 1000,
+    ) -> list[dict[str, Any]]:
+        with self._lock, self._connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT artifact.*, session.job_id AS job_id
+                FROM session_artifacts AS artifact
+                LEFT JOIN sessions AS session
+                    ON session.session_id = artifact.session_id
+                WHERE artifact.state = ?
+                ORDER BY artifact.created_at ASC
+                LIMIT ?
+                """,
+                (state, limit),
+            ).fetchall()
+        return [
+            {**self._artifact_row(row), "job_id": row["job_id"]}
+            for row in rows
+        ]
+
+    def mark_artifact_state(
+        self,
+        session_id: str,
+        artifact_id: str,
+        state: str,
+    ) -> None:
+        with self._lock, self._connect() as connection:
+            connection.execute(
+                """
+                UPDATE session_artifacts
+                SET state = ?, verified_at = ?
+                WHERE session_id = ? AND artifact_id = ?
+                """,
+                (
+                    state,
+                    utc_now() if state == "ready" else None,
+                    session_id,
+                    artifact_id,
+                ),
+            )
+
+    def begin_session_deletion(
+        self,
+        session_id: str,
+        targets: list[tuple[str, str]],
+    ) -> list[int]:
+        """Delete session metadata atomically and queue file removal."""
+        now = utc_now()
+        deletion_ids: list[int] = []
         with self._lock, self._connect() as connection:
             cursor = connection.execute(
                 "DELETE FROM sessions WHERE session_id = ?",
@@ -888,6 +1021,172 @@ class Database:
                 """,
                 (f"%/sessions/{session_id}/%",),
             )
+            connection.execute(
+                "DELETE FROM session_artifacts WHERE session_id = ?",
+                (session_id,),
+            )
+            for root, rel_path in targets:
+                existing = connection.execute(
+                    """
+                    SELECT id FROM pending_deletions
+                    WHERE root = ? AND rel_path = ?
+                    """,
+                    (root, rel_path),
+                ).fetchone()
+                if existing is not None:
+                    deletion_ids.append(int(existing["id"]))
+                    continue
+                inserted = connection.execute(
+                    """
+                    INSERT INTO pending_deletions (
+                        session_id, root, rel_path, attempts,
+                        next_attempt_at, created_at
+                    ) VALUES (?, ?, ?, 0, ?, ?)
+                    """,
+                    (session_id, root, rel_path, now, now),
+                )
+                deletion_ids.append(int(inserted.lastrowid))
+        return deletion_ids
+
+    def queue_pending_deletion(
+        self,
+        *,
+        session_id: str,
+        root: str,
+        rel_path: str,
+    ) -> int | None:
+        now = utc_now()
+        with self._lock, self._connect() as connection:
+            existing = connection.execute(
+                """
+                SELECT id FROM pending_deletions
+                WHERE root = ? AND rel_path = ?
+                """,
+                (root, rel_path),
+            ).fetchone()
+            if existing is not None:
+                return None
+            inserted = connection.execute(
+                """
+                INSERT INTO pending_deletions (
+                    session_id, root, rel_path, attempts,
+                    next_attempt_at, created_at
+                ) VALUES (?, ?, ?, 0, ?, ?)
+                """,
+                (session_id, root, rel_path, now, now),
+            )
+        return int(inserted.lastrowid)
+
+    def due_pending_deletions(
+        self,
+        *,
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        with self._lock, self._connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT * FROM pending_deletions
+                WHERE next_attempt_at <= ?
+                ORDER BY next_attempt_at ASC
+                LIMIT ?
+                """,
+                (utc_now(), limit),
+            ).fetchall()
+        return [
+            {
+                "id": int(row["id"]),
+                "session_id": row["session_id"],
+                "root": row["root"],
+                "rel_path": row["rel_path"],
+                "attempts": int(row["attempts"]),
+                "next_attempt_at": row["next_attempt_at"],
+                "created_at": row["created_at"],
+            }
+            for row in rows
+        ]
+
+    def reschedule_pending_deletion(
+        self,
+        deletion_id: int,
+        next_attempt_at: str,
+    ) -> None:
+        with self._lock, self._connect() as connection:
+            connection.execute(
+                """
+                UPDATE pending_deletions
+                SET attempts = attempts + 1, next_attempt_at = ?
+                WHERE id = ?
+                """,
+                (next_attempt_at, deletion_id),
+            )
+
+    def complete_pending_deletion(self, deletion_id: int) -> None:
+        with self._lock, self._connect() as connection:
+            connection.execute(
+                "DELETE FROM pending_deletions WHERE id = ?",
+                (deletion_id,),
+            )
+
+    def has_pending_deletion(self, root: str, rel_path: str) -> bool:
+        with self._lock, self._connect() as connection:
+            row = connection.execute(
+                """
+                SELECT 1 FROM pending_deletions
+                WHERE root = ? AND rel_path = ?
+                """,
+                (root, rel_path),
+            ).fetchone()
+        return row is not None
+
+    def list_pending_deletions(self) -> list[dict[str, Any]]:
+        with self._lock, self._connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT * FROM pending_deletions
+                ORDER BY next_attempt_at ASC
+                """,
+            ).fetchall()
+        return [
+            {
+                "id": int(row["id"]),
+                "session_id": row["session_id"],
+                "root": row["root"],
+                "rel_path": row["rel_path"],
+                "attempts": int(row["attempts"]),
+                "next_attempt_at": row["next_attempt_at"],
+                "created_at": row["created_at"],
+            }
+            for row in rows
+        ]
+
+    def session_exists(self, session_id: str) -> bool:
+        with self._lock, self._connect() as connection:
+            row = connection.execute(
+                "SELECT 1 FROM sessions WHERE session_id = ?",
+                (session_id,),
+            ).fetchone()
+        return row is not None
+
+    def job_referenced(self, job_id: str) -> bool:
+        with self._lock, self._connect() as connection:
+            row = connection.execute(
+                "SELECT 1 FROM sessions WHERE job_id = ?",
+                (job_id,),
+            ).fetchone()
+        return row is not None
+
+    @staticmethod
+    def _artifact_row(row: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "session_id": row["session_id"],
+            "artifact_id": row["artifact_id"],
+            "root": row["root"],
+            "rel_path": row["rel_path"],
+            "size_bytes": row["size_bytes"],
+            "state": row["state"],
+            "created_at": row["created_at"],
+            "verified_at": row["verified_at"],
+        }
 
     def get_session_by_report_ticket(
         self,

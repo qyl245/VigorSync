@@ -46,6 +46,10 @@ class Settings:
     discovery_enabled: bool = True
     discovery_port: int = 8765
     mirror_name: str = "VigorSync Mirror"
+    reconcile_enabled: bool = True
+    reconcile_interval_s: float = 600.0
+    reconcile_settle_s: float = 300.0
+    reconcile_delete_orphans: bool = False
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -53,16 +57,16 @@ class Settings:
             os.getenv("VIGORSYNC_PROJECT_ROOT", str(PROJECT_ROOT))
         ).resolve()
         webdata = Path(
-            os.getenv("VIGORSYNC_WEBDATA_ROOT", str(project_root / "webdata"))
+            os.getenv("VIGORYSYNC_WEBDATA_ROOT", str(project_root / "webdata"))
         ).resolve()
         return cls(
             project_root=project_root,
             db_path=Path(
-                os.getenv("VIGORSYNC_CORE_DB", str(webdata / "core" / "core.db"))
+                os.getenv("VIGORYSYNC_CORE_DB", str(webdata / "core" / "core.db"))
             ).resolve(),
             session_root=Path(
                 os.getenv(
-                    "VIGORSYNC_SESSION_ROOT",
+                    "VIGORYSYNC_SESSION_ROOT",
                     str(webdata / "sessions"),
                 )
             ).resolve(),
@@ -118,8 +122,19 @@ class Settings:
                 "1",
             ).strip().lower()
             not in {"0", "false", "no", "off"},
-            discovery_port=int(os.getenv("VIGORYSYNC_DISCOVERY_PORT", "8765")),
+            discovery_port=int(os.getenv("VIGORSYNC_DISCOVERY_PORT", "8765")),
             mirror_name=os.getenv("VIGORYSYNC_MIRROR_NAME", "VigorSync Mirror"),
+            reconcile_enabled=_env_bool("VIGORSYNC_RECONCILE_ENABLED", True),
+            reconcile_interval_s=float(
+                os.getenv("VIGORSYNC_RECONCILE_INTERVAL_S", "600")
+            ),
+            reconcile_settle_s=float(
+                os.getenv("VIGORSYNC_RECONCILE_SETTLE_S", "300")
+            ),
+            reconcile_delete_orphans=_env_bool(
+                "VIGORSYNC_RECONCILE_DELETE_ORPHANS",
+                False,
+            ),
         )
 
     def ensure_directories(self) -> None:
