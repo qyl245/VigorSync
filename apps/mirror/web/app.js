@@ -21,6 +21,18 @@ const elements = {
   targetReps: document.querySelector("#target-reps"),
   targetRepsLabel: document.querySelector("#target-reps-label"),
   stream: document.querySelector("#stream"),
+  startupOverlay: document.querySelector("#startup-overlay"),
+  startupCount: document.querySelector("#startup-count"),
+  startupMessage: document.querySelector("#startup-message"),
+  startupPerson: document.querySelector("#startup-person"),
+  startupConfidence: document.querySelector("#startup-confidence"),
+  startupJoint: document.querySelector("#startup-joint"),
+  startupGuidance: document.querySelector("#startup-guidance"),
+  startupSteps: {
+    camera: document.querySelector('[data-startup-step="camera"]'),
+    pose: document.querySelector('[data-startup-step="pose"]'),
+    posture: document.querySelector('[data-startup-step="posture"]'),
+  },
   exerciseName: document.querySelector("#exercise-name"),
   connectionBadge: document.querySelector("#connection-badge"),
   elapsedTime: document.querySelector("#elapsed-time"),
@@ -97,6 +109,15 @@ let alertTimer = null;
 let confirmResolver = null;
 let syncingSession = false;
 let summarySessionId = null;
+let startupTimer = null;
+const startupSequence = {
+  active: false,
+  startedAt: null,
+  readyAt: null,
+  pauseRequested: false,
+  ownsPause: false,
+  resumeRequested: false,
+};
 let lastMetrics = {
   reps: 0,
   confidence: 0,
@@ -419,6 +440,162 @@ function resetMetrics() {
   };
 }
 
+function refreshCameraStream() {
+  if (!currentSession?.stream_url) return;
+  elements.stream.src = `${currentSession.stream_url}?t=${Date.now()}`;
+}
+
+function setStartupStep(name, state) {
+  const step = elements.startupSteps[name];
+  if (step) step.dataset.state = state;
+}
+
+function stopStartupSequence() {
+  window.clearInterval(startupTimer);
+  startupTimer = null;
+  startupSequence.active = false;
+  startupSequence.startedAt = null;
+  startupSequence.readyAt = null;
+  startupSequence.pauseRequested = false;
+  startupSequence.ownsPause = false;
+  startupSequence.resumeRequested = false;
+  elements.startupOverlay.hidden = true;
+  delete elements.trainingPanel.dataset.startupPhase;
+}
+
+function renderStartupSequence() {
+  if (!startupSequence.active || startupSequence.startedAt === null) return;
+  const view = window.VigorStartupSequence.resolveStartupView({
+    elapsedMs: performance.now() - startupSequence.startedAt,
+    readyElapsedMs:
+      startupSequence.readyAt === null
+        ? null
+        : startupSequence.readyAt - startupSequence.startedAt,
+  });
+  elements.startupOverlay.dataset.phase = view.phase;
+  elements.trainingPanel.dataset.startupPhase = [
+    "camera",
+    "recognizing",
+  ].includes(view.phase)
+    ? "checking"
+    : view.phase;
+  elements.startupCount.textContent =
+    view.complete ? "开始训练" : String(view.countdownValue ?? "···");
+  elements.startupMessage.textContent = view.message;
+  const diagnostics =
+    window.VigorStartupSequence.resolveStartupDiagnostics({
+      phase: view.phase,
+      confidence: lastMetrics.confidence,
+      jointAngle: lastMetrics.joint_angle,
+    });
+  elements.startupPerson.textContent = diagnostics.personLabel;
+  elements.startupPerson.dataset.state = diagnostics.personState;
+  elements.startupConfidence.textContent = diagnostics.confidenceLabel;
+  elements.startupJoint.textContent = diagnostics.jointLabel;
+  elements.startupJoint.dataset.state = diagnostics.jointState;
+  elements.startupGuidance.textContent = diagnostics.guidance;
+  setStartupStep("camera", view.cameraState);
+  setStartupStep("pose", view.poseState);
+  setStartupStep("posture", view.postureState);
+  if (view.complete) {
+    resumeTrainingAfterCountdown();
+  }
+  if (view.dismiss) stopStartupSequence();
+}
+
+function beginStartupSequence() {
+  window.clearInterval(startupTimer);
+  startupSequence.active = true;
+  startupSequence.startedAt = performance.now();
+  startupSequence.readyAt = null;
+  startupSequence.pauseRequested = false;
+  startupSequence.ownsPause = false;
+  startupSequence.resumeRequested = false;
+  elements.startupOverlay.hidden = false;
+  elements.startupOverlay.dataset.phase = "camera";
+  elements.trainingPanel.dataset.startupPhase = "checking";
+  elements.startupCount.textContent = "···";
+  elements.startupMessage.textContent = "正在连接镜端摄像头";
+  elements.startupPerson.textContent = "--";
+  elements.startupPerson.dataset.state = "pending";
+  elements.startupConfidence.textContent = "--";
+  elements.startupJoint.textContent = "--";
+  elements.startupJoint.dataset.state = "pending";
+  elements.startupGuidance.textContent = "正在连接镜端摄像头";
+  setStartupStep("camera", "active");
+  setStartupStep("pose", "pending");
+  setStartupStep("posture", "pending");
+  startupTimer = window.setInterval(renderStartupSequence, 100);
+  renderStartupSequence();
+}
+
+function markStartupReady() {
+  if (!startupSequence.active || startupSequence.readyAt !== null) return;
+  const finishReadiness = () => {
+    if (startupSequence.readyAt === null) {
+      startupSequence.readyAt = performance.now();
+      renderStartupSequence();
+    }
+  };
+  if (
+    currentSession?.status === "active" &&
+    !startupSequence.pauseRequested
+  ) {
+    const sessionId = currentSession.session_id;
+    startupSequence.pauseRequested = true;
+    request(`/dev/v1/sessions/${sessionId}/pause`, {
+      method: "POST",
+      body: "{}",
+    })
+      .then((session) => {
+        if (currentSession?.session_id !== sessionId) return;
+        startupSequence.ownsPause = true;
+        currentSession = { ...currentSession, ...session };
+      })
+      .catch(() => {
+        // Keep the countdown usable if pause is unavailable; metrics stay hidden.
+      })
+      .finally(finishReadiness);
+    return;
+  }
+  if (currentSession?.status === "paused" && startupSequence.pauseRequested) {
+    startupSequence.ownsPause = true;
+  }
+  finishReadiness();
+}
+
+async function resumeTrainingAfterCountdown() {
+  if (
+    startupSequence.resumeRequested ||
+    !startupSequence.ownsPause ||
+    !currentSession?.session_id
+  ) {
+    return;
+  }
+  startupSequence.resumeRequested = true;
+  const sessionId = currentSession.session_id;
+  try {
+    const session = await request(
+      `/dev/v1/sessions/${sessionId}/resume`,
+      {
+        method: "POST",
+        body: "{}",
+      },
+    );
+    if (currentSession?.session_id !== sessionId) return;
+    currentSession = { ...currentSession, ...session };
+    updateTrainingControls();
+    updateMetrics(session.metrics);
+    refreshCameraStream();
+  } catch (error) {
+    window.setTimeout(() => {
+      if (currentSession?.session_id === sessionId) {
+        showAlert(`开始训练失败：${error.message}`);
+      }
+    }, 700);
+  }
+}
+
 function closeLiveSocket() {
   window.clearTimeout(reconnectTimer);
   reconnectTimer = null;
@@ -595,6 +772,9 @@ function handleSessionState(sessionId, payload) {
   const status = payload?.status;
   if (!status) return;
   currentSession = { ...currentSession, status };
+  if (["active", "paused"].includes(status)) {
+    markStartupReady();
+  }
   updateTrainingControls();
   if (status === "paused") {
     elements.pauseButton.textContent = "继续";
@@ -665,17 +845,19 @@ function closeReportViewer() {
 }
 
 async function waitUntilReady(sessionId) {
-  for (let attempt = 0; attempt < 120; attempt += 1) {
+  while (currentSession?.session_id === sessionId) {
     if (currentSession?.session_id !== sessionId) return;
     const session = await request(`/dev/v1/sessions/${sessionId}`);
     if (currentSession?.session_id !== sessionId) return;
     currentSession = { ...currentSession, ...session };
     updateTrainingControls();
     if (session.status === "active") {
+      markStartupReady();
       setConnection("实时连接", true);
       return;
     }
     if (session.status === "paused") {
+      markStartupReady();
       elements.pauseButton.textContent = "继续";
       return;
     }
@@ -684,7 +866,6 @@ async function waitUntilReady(sessionId) {
     }
     await new Promise((resolve) => window.setTimeout(resolve, 250));
   }
-  throw new Error("启动超时，请检查摄像头是否被其他程序占用");
 }
 
 async function attachSession(session, { waitForReady = true } = {}) {
@@ -693,6 +874,7 @@ async function attachSession(session, { waitForReady = true } = {}) {
   const changedSession = currentSession?.session_id !== session.session_id;
   const enteringTraining = changedSession || elements.trainingPanel.hidden;
   if (changedSession) {
+    stopStartupSequence();
     closeLiveSocket();
     resetMetrics();
     summarySessionId = null;
@@ -705,6 +887,17 @@ async function attachSession(session, { waitForReady = true } = {}) {
   elements.setupPanel.hidden = true;
   elements.summaryPanel.hidden = true;
   elements.trainingPanel.hidden = false;
+  if (
+    enteringTraining &&
+    ["created", "preparing"].includes(currentSession.status)
+  ) {
+    beginStartupSequence();
+  } else if (
+    startupSequence.active &&
+    ["active", "paused"].includes(currentSession.status)
+  ) {
+    markStartupReady();
+  }
   elements.exerciseName.textContent =
     exerciseNames[currentSession.exercise] || currentSession.exercise;
   elements.jointName.textContent =
@@ -737,7 +930,7 @@ async function attachSession(session, { waitForReady = true } = {}) {
   if (elements.stream.dataset.sessionId !== currentSession.session_id) {
     if (currentSession.stream_url) {
       elements.stream.dataset.sessionId = currentSession.session_id;
-      elements.stream.src = `${currentSession.stream_url}?t=${Date.now()}`;
+      refreshCameraStream();
     }
   }
   if (currentSession.status === "active") {
@@ -939,6 +1132,7 @@ async function showSummary(sessionId, detail = null) {
     detail ||
     (await request(`/dev/v1/sessions/${sessionId}`));
   summarySessionId = sessionId;
+  stopStartupSequence();
   currentSession = {
     ...(currentSession?.session_id === sessionId ? currentSession : {}),
     ...session,
@@ -995,6 +1189,7 @@ function restart() {
   if (confirmResolver) settleConfirmation(false);
   closeReportViewer();
   closeLiveSocket();
+  stopStartupSequence();
   currentSession = null;
   updateTrainingControls();
   summarySessionId = null;

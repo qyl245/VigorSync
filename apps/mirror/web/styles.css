@@ -451,6 +451,226 @@ input:focus {
   mask-image: linear-gradient(transparent, black 25%, black 75%, transparent);
 }
 
+.startup-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  align-items: center;
+  justify-items: center;
+  padding: clamp(24px, 5vw, 72px);
+  pointer-events: none;
+  background:
+    radial-gradient(circle at 50% 43%, var(--acid-panel), transparent 34%),
+    linear-gradient(180deg, rgba(3, 5, 4, 0.32), rgba(3, 5, 4, 0.78));
+}
+
+.startup-overlay[data-phase="camera"],
+.startup-overlay[data-phase="recognizing"] {
+  justify-items: start;
+  background:
+    linear-gradient(
+      90deg,
+      rgba(3, 5, 4, 0.86) 0%,
+      rgba(3, 5, 4, 0.68) 38%,
+      rgba(3, 5, 4, 0.16) 72%,
+      rgba(3, 5, 4, 0.04) 100%
+    );
+}
+
+.startup-card {
+  width: min(650px, calc(100vw - 48px));
+  text-align: center;
+}
+
+.startup-overlay[data-phase="camera"] .startup-card,
+.startup-overlay[data-phase="recognizing"] .startup-card {
+  width: min(520px, calc(100vw - 48px));
+  text-align: left;
+}
+
+.startup-card .eyebrow {
+  margin-bottom: 22px;
+}
+
+.startup-checklist {
+  display: grid;
+  gap: 10px;
+  width: min(470px, 100%);
+  margin: 0 auto;
+  text-align: left;
+}
+
+.startup-step {
+  display: flex;
+  min-height: 52px;
+  align-items: center;
+  gap: 15px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-family: var(--display);
+  font-size: clamp(1rem, 1.8vw, 1.35rem);
+  font-weight: 680;
+  letter-spacing: 0.02em;
+  opacity: 0.5;
+  transition:
+    color 180ms ease,
+    opacity 180ms ease;
+}
+
+.startup-step[data-state="active"],
+.startup-step[data-state="done"] {
+  color: var(--ink);
+  opacity: 1;
+}
+
+.startup-step[data-state="done"] {
+  color: var(--acid);
+}
+
+.startup-step-icon {
+  position: relative;
+  display: grid;
+  width: 26px;
+  height: 26px;
+  flex: 0 0 26px;
+  place-items: center;
+  border: 1px solid var(--muted-line);
+  border-radius: 50%;
+}
+
+.startup-step[data-state="active"] .startup-step-icon {
+  border-color: var(--cyan);
+}
+
+.startup-step[data-state="active"] .startup-step-icon::after {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--cyan);
+  box-shadow: 0 0 0 6px var(--cyan-wash);
+  content: "";
+  animation: startup-pulse 1s ease-in-out infinite;
+}
+
+.startup-step[data-state="done"] .startup-step-icon {
+  border-color: var(--acid);
+  color: var(--acid);
+}
+
+.startup-step[data-state="done"] .startup-step-icon::after {
+  content: "\2713";
+  font-size: 0.9rem;
+  font-weight: 900;
+}
+
+.startup-countdown {
+  display: grid;
+  min-height: clamp(145px, 24vh, 220px);
+  place-items: center;
+  margin-top: 8px;
+  color: var(--ink);
+}
+
+.startup-overlay[data-phase="camera"] .startup-countdown,
+.startup-overlay[data-phase="recognizing"] .startup-countdown {
+  display: none;
+}
+
+.startup-countdown strong {
+  font-family: var(--display);
+  font-size: clamp(7rem, 17vw, 15rem);
+  font-weight: 680;
+  line-height: 0.82;
+  letter-spacing: -0.08em;
+  text-shadow: 0 14px 70px var(--shadow-deep);
+  font-variant-numeric: tabular-nums;
+}
+
+.startup-overlay[data-phase="complete"] .startup-countdown strong {
+  color: var(--acid);
+  font-size: clamp(2.8rem, 7vw, 5.8rem);
+  letter-spacing: -0.04em;
+}
+
+.startup-message {
+  margin: 8px 0 0;
+  color: var(--ink-soft);
+  font-size: clamp(0.9rem, 1.5vw, 1.1rem);
+  letter-spacing: 0.04em;
+}
+
+.startup-diagnostics {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 16px;
+}
+
+.startup-overlay[data-phase="camera"] .startup-diagnostics,
+.startup-overlay[data-phase="recognizing"] .startup-diagnostics {
+  justify-content: flex-start;
+}
+
+.startup-diagnostics span {
+  min-width: 112px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 8px 12px;
+  background: var(--surface-glass);
+  color: var(--muted);
+  font-size: 0.74rem;
+}
+
+.startup-diagnostics strong {
+  margin-left: 5px;
+  color: var(--ink);
+}
+
+.startup-diagnostics strong[data-state="ok"] {
+  color: var(--acid);
+}
+
+.startup-diagnostics strong[data-state="missing"] {
+  color: var(--amber);
+}
+
+.startup-guidance {
+  margin: 14px 0 0;
+  color: var(--ink-soft);
+  font-size: 0.88rem;
+  line-height: 1.55;
+}
+
+.training-panel[data-startup-phase="checking"] .vignette {
+  background:
+    linear-gradient(180deg, rgba(3, 5, 4, 0.24), transparent 26%),
+    linear-gradient(0deg, rgba(3, 5, 4, 0.46), transparent 34%);
+}
+
+.training-panel[data-startup-phase="checking"] .scan-grid {
+  opacity: 0.08;
+}
+
+.training-panel[data-startup-phase="checking"] .angle-card,
+.training-panel[data-startup-phase="checking"] .rep-cluster {
+  opacity: 0;
+}
+
+@keyframes startup-pulse {
+  0%,
+  100% {
+    opacity: 0.55;
+    transform: scale(0.82);
+  }
+
+  50% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
 .training-header {
   position: absolute;
   top: clamp(22px, 4vw, 46px);
@@ -779,10 +999,17 @@ input:focus {
 
 .training-controls {
   position: absolute;
+  z-index: 22;
   right: clamp(22px, 4vw, 48px);
   bottom: 28px;
   display: flex;
   gap: 10px;
+}
+
+.training-panel[data-startup-phase="countdown"] .training-controls,
+.training-panel[data-startup-phase="complete"] .training-controls {
+  visibility: hidden;
+  pointer-events: none;
 }
 
 .secondary-button {
@@ -1061,6 +1288,18 @@ input:focus {
     top: 130px;
     left: 18px;
   }
+
+  .startup-overlay {
+    padding: 80px 22px 96px;
+  }
+
+  .startup-checklist {
+    width: min(360px, 100%);
+  }
+
+  .startup-step {
+    min-height: 45px;
+  }
 }
 
 @media (max-width: 520px) {
@@ -1102,5 +1341,13 @@ input:focus {
 
   .confirm-actions button {
     width: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .startup-step,
+  .startup-step-icon::after {
+    animation: none;
+    transition: none;
   }
 }

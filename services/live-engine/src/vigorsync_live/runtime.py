@@ -46,6 +46,7 @@ from .video import AsyncVideoRecorder
 
 
 logger = logging.getLogger("uvicorn.error")
+STARTUP_READY_FRAMES = 3
 
 
 class PoseProcessor(Protocol):
@@ -142,6 +143,7 @@ class SessionRuntime:
         self._pose_confidence_sum = 0.0
         self._pose_confidence_count = 0
         self._startup_timings: dict[str, float] = {}
+        self._ready_pose_frames = 0
         self._camera_info: dict[str, Any] | None = None
 
         self._state_machine = StateMachine(
@@ -591,10 +593,22 @@ class SessionRuntime:
                     )
                 )
                 became_active = False
+                pose_ready = self._pose_ready_for_start(pose)
                 with self._status_lock:
                     self._processed_count += 1
                     self._latest_pose = pose
                     if self._status == "preparing":
+                        self._ready_pose_frames = (
+                            self._ready_pose_frames + 1
+                            if pose_ready
+                            else 0
+                        )
+                    else:
+                        self._ready_pose_frames = 0
+                    if (
+                        self._status == "preparing"
+                        and self._ready_pose_frames >= STARTUP_READY_FRAMES
+                    ):
                         self._status = "active"
                         self._active_started_monotonic = now
                         self._startup_timings["active_ms"] = round(
@@ -685,6 +699,14 @@ class SessionRuntime:
                 self._core_reporter.close()
             self._speech.close()
             self._threads_done.set()
+
+    def _pose_ready_for_start(self, pose: PoseFrame) -> bool:
+        confidence_floor = max(0.5, self.settings.min_visibility)
+        return (
+            pose.detected
+            and pose.confidence >= confidence_floor
+            and pose.angle.angle_deg is not None
+        )
 
     def _record_landmark(
         self,

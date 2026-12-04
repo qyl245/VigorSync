@@ -133,6 +133,54 @@
         <img id="stream" class="camera-stream" alt="实时训练画面" />
         <div class="vignette" aria-hidden="true"></div>
         <div class="scan-grid" aria-hidden="true"></div>
+        <section
+          id="startup-overlay"
+          class="startup-overlay"
+          aria-live="polite"
+          aria-label="训练启动检查"
+          hidden
+        >
+          <div class="startup-card">
+            <p class="eyebrow">STARTUP CHECK</p>
+            <div class="startup-checklist">
+              <div class="startup-step" data-startup-step="camera" data-state="active">
+                <span class="startup-step-icon" aria-hidden="true"></span>
+                <span>正在检查摄像头</span>
+              </div>
+              <div class="startup-step" data-startup-step="pose" data-state="pending">
+                <span class="startup-step-icon" aria-hidden="true"></span>
+                <span>正在识别人体</span>
+              </div>
+              <div class="startup-step" data-startup-step="posture" data-state="pending">
+                <span class="startup-step-icon" aria-hidden="true"></span>
+                <span>姿势准备就绪</span>
+              </div>
+            </div>
+            <div class="startup-countdown" aria-hidden="true">
+              <strong id="startup-count">&middot;&middot;&middot;</strong>
+            </div>
+            <p id="startup-message" class="startup-message">
+              正在连接镜端摄像头
+            </p>
+            <div class="startup-diagnostics" aria-label="人体识别状态">
+              <span>
+                人体
+                <strong id="startup-person">--</strong>
+              </span>
+              <span>
+                置信度
+                <strong id="startup-confidence">--</strong>
+              </span>
+              <span>
+                关键关节
+                <strong id="startup-joint">--</strong>
+              </span>
+            </div>
+            <p id="startup-guidance" class="startup-guidance">
+              请站到镜前，保持全身入镜
+            </p>
+          </div>
+        </section>
 
         <header class="training-header">
           <div class="live-identity">
@@ -277,6 +325,7 @@
         </div>
       </div>
     </dialog>
+    <script src="startup-sequence.js"></script>
     <script src="app.js"></script>
     <script type="module" src="home.js"></script>
   </body>
