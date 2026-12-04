@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field
 from .config import Settings
 from .manager import SessionManager, SessionNotFoundError
 from .runtime import CameraBusyError, InvalidTransitionError, SessionRuntime
+from .storage import load_calibration_profile, utc_now, write_calibration_profile
 
 
 settings = Settings.from_env()
@@ -44,6 +45,11 @@ class SessionStartPayload(BaseModel):
     session_dir: str | None = None
     source_kind: Literal["camera", "video"] = "camera"
     video_path: str | None = None
+    calibration_required: bool | None = None
+
+
+class SpeechControlPayload(BaseModel):
+    enabled: bool
 
 
 def _require_internal_token(
@@ -71,15 +77,24 @@ def _session_payload(runtime: SessionRuntime) -> dict:
         "session_id": session_id,
         "status": runtime.status,
         "exercise": runtime.request.exercise,
-        "view": runtime.request.view,
+        "view": runtime.view,
         "target_reps": runtime.request.target_reps,
         "stream_url": f"http://127.0.0.1:{settings.port}/live/{session_id}/stream.mjpg",
         "ws_url": f"ws://127.0.0.1:{settings.port}/ws/live/{session_id}",
         "metrics": runtime.latest_metrics,
         "counts": runtime.counts,
         "startup_timings": runtime.startup_timings,
+        "speech": runtime.speech_status,
         "error": runtime.error,
     }
+
+
+def _needs_calibration(payload: SessionStartPayload) -> bool:
+    if payload.calibration_required is not None:
+        return payload.calibration_required
+    # Every camera session is calibrated; a stored profile is only a record
+    # of the previous run and must not skip calibration.
+    return settings.calibration_enabled and payload.source_kind == "camera"
 
 
 def _start_session(
@@ -94,6 +109,7 @@ def _start_session(
         session_dir=payload.session_dir,
         source_kind=payload.source_kind,
         video_path=payload.video_path,
+        calibration_required=_needs_calibration(payload),
     )
 
 
@@ -155,6 +171,57 @@ def health() -> dict:
     return manager.health()
 
 
+@app.get("/dev/v1/calibration")
+def calibration_profile(request: Request) -> dict:
+    if not settings.enable_dev_api:
+        raise HTTPException(status_code=404, detail="development API disabled")
+    _require_loopback(request)
+    payload = load_calibration_profile(settings.calibration_profile_path)
+    if payload is None:
+        return {
+            "calibrated": False,
+            "recommended_view": None,
+            "applied": True,
+        }
+    return {
+        "calibrated": True,
+        "recommended_view": payload["recommended_view"],
+        "applied": bool(payload.get("applied", False)),
+        "calibrated_at": payload.get("calibrated_at"),
+    }
+
+
+@app.post("/dev/v1/calibration/apply")
+def mark_calibration_applied(request: Request) -> dict:
+    if not settings.enable_dev_api:
+        raise HTTPException(status_code=404, detail="development API disabled")
+    _require_loopback(request)
+    path = settings.calibration_profile_path
+    payload = load_calibration_profile(path)
+    if payload is None:
+        return {"applied": False}
+    payload["applied"] = True
+    payload["applied_at"] = utc_now()
+    try:
+        write_calibration_profile(path, payload)
+    except OSError:
+        return {"applied": False}
+    return {"applied": True}
+
+
+@app.post("/dev/v1/calibration/reset")
+def reset_calibration(request: Request) -> dict:
+    if not settings.enable_dev_api:
+        raise HTTPException(status_code=404, detail="development API disabled")
+    _require_loopback(request)
+    path = settings.calibration_profile_path
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        pass
+    return {"reset": True, "path": str(path)}
+
+
 @app.post(
     "/internal/v1/sessions/{session_id}/start",
     dependencies=[Depends(_require_internal_token)],
@@ -199,6 +266,31 @@ def resume_internal(session_id: str) -> dict:
 async def stop_internal(session_id: str) -> dict:
     try:
         return await asyncio.to_thread(manager.stop, session_id)
+    except SessionNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="session not found") from exc
+
+
+@app.get(
+    "/internal/v1/sessions/{session_id}/speech",
+    dependencies=[Depends(_require_internal_token)],
+)
+def speech_status_internal(session_id: str) -> dict:
+    try:
+        return manager.get(session_id).speech_status
+    except SessionNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="session not found") from exc
+
+
+@app.post(
+    "/internal/v1/sessions/{session_id}/speech",
+    dependencies=[Depends(_require_internal_token)],
+)
+def speech_control_internal(
+    session_id: str,
+    payload: SpeechControlPayload,
+) -> dict:
+    try:
+        return manager.set_speech_enabled(session_id, payload.enabled)
     except SessionNotFoundError as exc:
         raise HTTPException(status_code=404, detail="session not found") from exc
 
@@ -248,6 +340,28 @@ async def stop_dev(session_id: str, request: Request) -> dict:
     _require_loopback(request)
     try:
         return await asyncio.to_thread(manager.stop, session_id)
+    except SessionNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="session not found") from exc
+
+
+@app.get("/dev/v1/sessions/{session_id}/speech")
+def speech_status_dev(session_id: str, request: Request) -> dict:
+    _require_loopback(request)
+    try:
+        return manager.get(session_id).speech_status
+    except SessionNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="session not found") from exc
+
+
+@app.post("/dev/v1/sessions/{session_id}/speech")
+def speech_control_dev(
+    session_id: str,
+    payload: SpeechControlPayload,
+    request: Request,
+) -> dict:
+    _require_loopback(request)
+    try:
+        return manager.set_speech_enabled(session_id, payload.enabled)
     except SessionNotFoundError as exc:
         raise HTTPException(status_code=404, detail="session not found") from exc
 

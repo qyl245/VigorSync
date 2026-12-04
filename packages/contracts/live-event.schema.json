@@ -15,6 +15,9 @@
     },
     {
       "$ref": "#/$defs/SessionStateEvent"
+    },
+    {
+      "$ref": "#/$defs/CalibrationStateEvent"
     }
   ],
   "$defs": {
@@ -162,6 +165,28 @@
             },
             "confidence": {
               "$ref": "https://vigorsync.local/schemas/common.schema.json#/$defs/Confidence"
+            },
+            "joints": {
+              "type": "array",
+              "maxItems": 8,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "enum": [
+                  "left_shoulder",
+                  "right_shoulder",
+                  "left_elbow",
+                  "right_elbow",
+                  "left_wrist",
+                  "right_wrist",
+                  "left_hip",
+                  "right_hip",
+                  "left_knee",
+                  "right_knee",
+                  "left_ankle",
+                  "right_ankle"
+                ]
+              }
             }
           },
           "additionalProperties": false
@@ -219,6 +244,40 @@
             }
           },
           "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "CalibrationStateEvent": {
+      "type": "object",
+      "required": [
+        "type",
+        "session_id",
+        "t_ms",
+        "seq",
+        "payload"
+      ],
+      "properties": {
+        "type": {
+          "const": "calibration.state"
+        },
+        "session_id": {
+          "$ref": "https://vigorsync.local/schemas/common.schema.json#/$defs/SessionId"
+        },
+        "t_ms": {
+          "$ref": "https://vigorsync.local/schemas/common.schema.json#/$defs/NonNegativeInteger"
+        },
+        "seq": {
+          "$ref": "https://vigorsync.local/schemas/common.schema.json#/$defs/NonNegativeInteger"
+        },
+        "version": {
+          "const": "v1"
+        },
+        "created_at": {
+          "$ref": "https://vigorsync.local/schemas/common.schema.json#/$defs/IsoTimestamp"
+        },
+        "payload": {
+          "$ref": "https://vigorsync.local/schemas/common.schema.json#/$defs/CalibrationState"
         }
       },
       "additionalProperties": false

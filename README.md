@@ -1,7 +1,7 @@
 # VigorSync
 
 面向家庭健身镜的产品工作区。M0 方案与契约已冻结，M1 本机实时闭环、
-M2 手机控制闭环和 M3 离线分析闭环已落地。
+M2 手机控制闭环、M3 离线分析闭环和 M4.1–M4.2 实时纠错/Windows TTS 已落地。
 
 ## 工作区定位
 
@@ -30,6 +30,8 @@ M2 手机控制闭环和 M3 离线分析闭环已落地。
 - [OpenAPI 契约](packages/contracts/openapi.yaml)
 - [会话状态机](packages/contracts/session-state-machine.json)
 - [离线 3D 姿态稳定与遮挡预测规则](docs/05-离线3D姿态稳定与遮挡预测规则.md)
+- [Windows 迷你主机移植方案](docs/06-Windows迷你主机移植方案.md)
+- [Windows 安装程序说明](packaging/windows/README.md)
 
 ## 契约校验
 
@@ -67,8 +69,8 @@ $env:PYTHONPATH = "services\live-engine\src"
 .\.venv\Scripts\python.exe apps\mirror\server.py
 ```
 
-浏览器打开 `http://127.0.0.1:8080`。默认摄像头索引为 `0`，可通过
-`VIGORSYNC_CAMERA_INDEX` 切换；完整配置和开发/契约接口见
+浏览器打开 `http://127.0.0.1:8080`。当前项目默认摄像头索引为 `1`（USB 彩色摄像头），
+可通过 `VIGORSYNC_CAMERA_INDEX` 覆盖；完整配置和开发/契约接口见
 [Live Engine 说明](services/live-engine/README.md)。
 
 也可以直接双击一键启动/关闭：
@@ -83,6 +85,17 @@ scripts\status_mirror.cmd
 该组脚本创建的服务和浏览器。运行日志及 PID 状态保存在 `webdata/runtime/`。
 使用 `mirror-control.ps1 -Windowed` 可改为普通窗口，`-NoBrowser` 只启动服务。
 
+测试实时纠错、暂时不运行离线分析时可使用：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\mirror-control.ps1 -Action stop
+powershell -ExecutionPolicy Bypass -File .\scripts\mirror-control.ps1 -Action start -DisableOfflineAnalysis
+```
+
+此模式仍保存录像、关键点、实时事件和摘要；训练结束后会话直接标记为
+`completed`，`analysis.stage` 为 `disabled`，不创建离线 job 或报告。正常启动时
+不传 `-DisableOfflineAnalysis`，离线分析默认开启。
+
 轻量桌面外壳：
 
 ```text
@@ -94,6 +107,19 @@ dist\VigorSyncLauncher\VigorSyncLauncher.exe
 
 ```powershell
 .\scripts\build_launcher.ps1
+```
+
+自包含桌面目录与 Windows 安装程序：
+
+```powershell
+.\scripts\build_desktop.ps1
+.\scripts\build_installer.ps1 -Version 0.1.0
+```
+
+安装程序输出到：
+
+```text
+dist\installer\VigorSync-Mirror-0.1.0-win-x64-setup.exe
 ```
 
 M1 离线检查（不占用摄像头）：
@@ -113,8 +139,16 @@ powershell -ExecutionPolicy Bypass -File .\scripts\mirror-control.ps1 -Action st
 Android 模拟器运行：
 
 ```powershell
+.\scripts\start_avd.cmd
 cd apps\mobile
 D:\flutter\bin\flutter.bat run -d emulator-5554
+```
+
+启动脚本会自动复用已运行的 AVD，或启动后等待 Android 开机完成。需要同时启动后端、
+安装现有调试包并打开 App 时：
+
+```powershell
+.\scripts\start_avd.ps1 -StartServices -InstallApp
 ```
 
 Core 默认监听 `0.0.0.0:8011`。模拟器填写 `http://10.0.2.2:8011`，实体手机填写
@@ -188,7 +222,11 @@ VigorSync/
   点击到 `active` 实测约 `3.6 s`
 - 实时推理默认限制为 20 FPS，只处理最新帧；可通过 `VIGORSYNC_INFERENCE_FPS` 调整
 - MJPEG 预览和骨架合成默认限制为 15 FPS；可通过 `VIGORSYNC_PREVIEW_FPS` 调整
-- 下一步：完善 M3 异常恢复和真机报告体验，再进行产品化补强
+- Windows 镜端使用本地 SAPI 播放稳定纠错和 5/10/目标里程碑，支持即时静音
+- M4.4.1 已建立实时/离线共享问题目录和 14 个 canonical issue code 的契约校验
+- M4.4.2 已把实时告警关联到离线结果和报告，保留实时-only/离线-only 差异
+- M4.4.3 已完成 VLS 配置同步、跨端一致性测试和固定回放验收
+- 下一步：进入后续产品化阶段（M4.3 Pi 离线语音继续暂缓）
 
 M3 已打通：手机和镜端继续通过 Core 控制训练；停止后 Core 自动提交 Offline
 Worker，RepChain 生成离线摘要、问题卡和证据报告，并把进度与结果推回手机和镜端。

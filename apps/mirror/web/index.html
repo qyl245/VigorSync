@@ -61,7 +61,7 @@
             <span class="brand-mark" aria-hidden="true">V/S</span>
             <span class="brand-word">VIGORSYNC</span>
           </div>
-          <p class="eyebrow">LOCAL MOTION LAB · M3</p>
+          <p class="eyebrow">LOCAL MOTION LAB · M4.2</p>
           <h1>让每一次<br /><em>发力可见。</em></h1>
           <p class="lead">
             不追逐数字。看清姿态、节奏和关节轨迹，让下一组比上一组更准确。
@@ -69,7 +69,7 @@
           <div class="feature-strip" aria-label="功能特性">
             <span><b>33</b> 关键点</span>
             <span><b>2</b> 种动作</span>
-            <span><b>0</b> 云端依赖</span>
+            <span><b>0</b> 训练视频上云</span>
           </div>
           <button id="setup-back-home" class="setup-back-home" type="button">
             ← 返回首页
@@ -125,6 +125,14 @@
           <p class="privacy-note">
             已配对手机可远程同步配置与控制；所有画面、姿态与指标仅在本机处理。
           </p>
+          <button
+            id="recalibrate-button"
+            class="secondary-button recalibrate-button"
+            type="button"
+          >
+            重新校准机位
+          </button>
+          <p id="recalibrate-status" class="recalibrate-status" role="status"></p>
         </form>
       </section>
 
@@ -132,6 +140,26 @@
         <img id="stream" class="camera-stream" alt="实时训练画面" />
         <div class="vignette" aria-hidden="true"></div>
         <div class="scan-grid" aria-hidden="true"></div>
+
+        <section id="calibration-panel" class="calibration-panel" hidden>
+          <div class="calibration-card">
+            <p class="eyebrow">CAMERA ALIGNMENT</p>
+            <h2>摄像头位置校准</h2>
+            <p id="calibration-hint" class="calibration-hint" role="status">
+              请站到镜子前，完整展示头部与脚部
+            </p>
+            <ol class="calibration-steps">
+              <li data-step="body"><span>01</span>完整入镜</li>
+              <li data-step="distance"><span>02</span>距离合适</li>
+              <li data-step="centering"><span>03</span>位于画面中心</li>
+              <li data-step="orientation"><span>04</span>识别训练机位</li>
+            </ol>
+            <div class="calibration-progress" aria-hidden="true">
+              <span id="calibration-progress-bar"></span>
+            </div>
+            <p id="calibration-view" class="calibration-view" hidden></p>
+          </div>
+        </section>
 
         <header class="training-header">
           <div class="live-identity">
@@ -191,12 +219,20 @@
           </div>
         </section>
 
-        <div id="alert" class="alert-card" hidden>
-          <span class="alert-kicker">FORM SIGNAL</span>
+        <div id="alert" class="alert-card" role="status" aria-live="polite" hidden>
+          <span id="alert-kicker" class="alert-kicker">FORM SIGNAL</span>
           <strong id="alert-message"></strong>
         </div>
 
         <footer class="training-controls">
+          <button
+            id="speech-button"
+            class="secondary-button speech-button"
+            type="button"
+            aria-pressed="true"
+          >
+            语音开启
+          </button>
           <button id="prepare-button" class="secondary-button" type="button" disabled hidden>准备中…</button>
           <button id="cancel-button" class="secondary-button" type="button" hidden>取消启动</button>
           <button id="pause-button" class="secondary-button" type="button" hidden>暂停</button>

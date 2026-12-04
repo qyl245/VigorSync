@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import secrets
 import shutil
@@ -66,6 +67,17 @@ ViewName = Literal[
     "side_right",
     "unknown",
 ]
+
+VIEW_VALUES = frozenset(
+    {
+        "front",
+        "rear",
+        "oblique_left",
+        "oblique_right",
+        "side_left",
+        "side_right",
+    }
+)
 
 
 class TodoCreateBody(BaseModel):
@@ -198,7 +210,7 @@ def public_session(record: dict[str, Any]) -> dict[str, Any]:
         "live_summary": record["live_summary"],
         "error": record["error"],
     }
-    if record.get("job_id") is not None:
+    if record.get("job_id") is not None or record.get("analysis_stage"):
         payload["analysis"] = {
             "job_id": record["job_id"],
             "stage": record.get("analysis_stage"),
@@ -300,16 +312,102 @@ def create_app(
         await hub.publish("mirror", message)
         return payload
 
+    def persisted_weather_payload() -> dict[str, Any] | None:
+        raw = database.get_setting("weather.last_payload")
+        if not raw:
+            return None
+        try:
+            payload = json.loads(raw)
+        except (TypeError, json.JSONDecodeError):
+            return None
+        return payload if isinstance(payload, dict) else None
+
+    async def resolve_weather_location() -> dict[str, Any] | None:
+        if (
+            settings.weather_latitude is not None
+            and settings.weather_longitude is not None
+        ):
+            location_name = settings.weather_location or (
+                f"{settings.weather_latitude:.3f}, "
+                f"{settings.weather_longitude:.3f}"
+            )
+            return {
+                "name": location_name,
+                "latitude": settings.weather_latitude,
+                "longitude": settings.weather_longitude,
+                "source": "config",
+            }
+
+        cached_location = weather_cache.get("location")
+        if cached_location is not None:
+            return cached_location
+
+        raw_location = database.get_setting("weather.location")
+        if raw_location:
+            try:
+                location = json.loads(raw_location)
+                float(location["latitude"])
+                float(location["longitude"])
+            except (KeyError, TypeError, ValueError, json.JSONDecodeError):
+                location = None
+            if isinstance(location, dict):
+                weather_cache["location"] = location
+                return location
+
+        if not settings.weather_ip_geolocation:
+            return None
+        try:
+            async with httpx.AsyncClient(timeout=4.0) as client:
+                response = await client.get("https://ipinfo.io/json")
+                response.raise_for_status()
+                data = response.json()
+            loc = str(data.get("loc") or "")
+            latitude_text, longitude_text = loc.split(",", 1)
+            latitude = float(latitude_text)
+            longitude = float(longitude_text)
+            city = str(data.get("city") or "").strip()
+            region = str(data.get("region") or "").strip()
+            location_name = " · ".join(
+                value for value in (city, region) if value
+            ) or f"{latitude:.3f}, {longitude:.3f}"
+            location = {
+                "name": location_name,
+                "latitude": latitude,
+                "longitude": longitude,
+                "source": "ip",
+            }
+            weather_cache["location"] = location
+            database.set_setting(
+                "weather.location",
+                json.dumps(location, ensure_ascii=False),
+            )
+            return location
+        except Exception:
+            LOGGER.warning("weather location lookup failed", exc_info=True)
+            return None
+
     async def weather_snapshot() -> dict[str, Any]:
         now = asyncio.get_running_loop().time()
         cached = weather_cache.get("payload")
+        if cached is None:
+            cached = persisted_weather_payload()
         cached_at = float(weather_cache.get("fetched_monotonic") or 0.0)
         if cached is not None and now - cached_at < WEATHER_TTL_S:
-            return {**cached, "cached": True}
+            return {**cached, "cached": True, "stale": False}
+        location = await resolve_weather_location()
+        if location is None:
+            if cached is not None:
+                return {**cached, "cached": True, "stale": True}
+            return {
+                "status": "unavailable",
+                "reason": "location_unavailable",
+                "fetched_at": utc_now(),
+                "cached": False,
+            }
         url = (
             "https://api.open-meteo.com/v1/forecast"
-            f"?latitude={settings.weather_latitude}"
-            f"&longitude={settings.weather_longitude}"
+            f"?latitude={location['latitude']}"
+            f"&longitude={location['longitude']}"
             "&current=temperature_2m,relative_humidity_2m,weather_code"
             "&daily=temperature_2m_max,temperature_2m_min"
             "&forecast_days=1&timezone=auto"
@@ -330,17 +428,24 @@ def create_app(
                 "weather_text": WEATHER_CODE_TEXT.get(code, "未知"),
                 "temp_min_c": (daily.get("temperature_2m_min") or [None])[0],
                 "temp_max_c": (daily.get("temperature_2m_max") or [None])[0],
+                "location": location["name"],
+                "location_source": location["source"],
                 "fetched_at": utc_now(),
                 "cached": False,
             }
             weather_cache["payload"] = payload
             weather_cache["fetched_monotonic"] = now
+            database.set_setting(
+                "weather.last_payload",
+                json.dumps(payload, ensure_ascii=False),
+            )
             return payload
         except Exception:
             if cached is not None:
-                return {**cached, "cached": True}
+                return {**cached, "cached": True, "stale": True}
             return {
                 "status": "unavailable",
+                "reason": "weather_provider_unavailable",
                 "fetched_at": utc_now(),
                 "cached": False,
             }
@@ -535,6 +640,44 @@ def create_app(
         )
         return record
 
+    async def complete_without_analysis(
+        session_id: str,
+        live_summary: dict[str, Any],
+        previous_status: str,
+    ) -> dict[str, Any]:
+        from .db import utc_now
+
+        summary = {
+            "status": "analysis_disabled",
+            "rep_count": int(live_summary.get("reps") or 0),
+            "rejected_rep_count": 0,
+            "duration_s": float(live_summary.get("elapsed_s") or 0.0),
+            "quality_status": "not_analyzed",
+            "active_issue_count": 0,
+            "severity_counts": {},
+            "mean_confidence": float(live_summary.get("confidence") or 0.0),
+            "issues": [],
+        }
+        record = database.update_session(
+            session_id,
+            status="completed",
+            ended_at=utc_now(),
+            analysis_stage="disabled",
+            analysis_progress=0.0,
+            analysis_summary=summary,
+            report_ticket=None,
+            report_url=None,
+        )
+        await append_and_publish(
+            session_id,
+            "session.state",
+            {
+                "status": "completed",
+                "previous_status": previous_status,
+            },
+        )
+        return record
+
     def analysis_summary(result: dict[str, Any]) -> dict[str, Any]:
         sample = result.get("sample") or {}
         issues = [
@@ -563,6 +706,7 @@ def create_app(
                 (result.get("confidence") or {}).get("mean_confidence") or 0.0
             ),
             "issues": issues,
+            "realtime_review": result.get("realtime_review"),
         }
 
     async def mark_analysis_failed(
@@ -719,6 +863,7 @@ def create_app(
         record = get_session_or_404(session_id)
         job_id = record.get("job_id") or f"job_{secrets.token_hex(8)}"
         video_path = artifacts.get("video_path")
+        events_path = artifacts.get("events_path")
         database.update_session(
             session_id,
             job_id=job_id,
@@ -742,6 +887,7 @@ def create_app(
                     "exercise": record["exercise"],
                     "view": record["view"],
                     "rotation": "none",
+                    "realtime_events_path": events_path,
                 },
             )
         except OfflineWorkerError as exc:
@@ -848,6 +994,12 @@ def create_app(
                 artifacts=result.get("artifacts"),
                 live_summary=result.get("summary"),
             )
+            if not settings.offline_analysis_enabled:
+                return await complete_without_analysis(
+                    session_id,
+                    result.get("summary") or {},
+                    record["status"],
+                )
             await set_session_status(session_id, "analyzing", record["status"])
             return await enqueue_analysis(
                 session_id,
@@ -862,14 +1014,21 @@ def create_app(
             await live.health()
         except LiveEngineError:
             live_status = "unavailable"
-        offline_status = "ok"
-        try:
-            await offline.health()
-        except OfflineWorkerError:
-            offline_status = "unavailable"
+        if settings.offline_analysis_enabled:
+            offline_status = "ok"
+            try:
+                await offline.health()
+            except OfflineWorkerError:
+                offline_status = "unavailable"
+        else:
+            offline_status = "disabled"
         overall = (
             "ok"
-            if live_status == "ok" and offline_status == "ok"
+            if live_status == "ok"
+            and (
+                not settings.offline_analysis_enabled
+                or offline_status == "ok"
+            )
             else "degraded"
         )
         return {
@@ -1402,10 +1561,26 @@ def create_app(
                     "previous_status": record["status"],
                 },
             )
+        metrics_payload = dict(payload.payload)
+        reported_view = metrics_payload.pop("view", None)
+        if (
+            isinstance(reported_view, str)
+            and reported_view in VIEW_VALUES
+            and record["view"] != reported_view
+        ):
+            database.update_session(session_id, view=reported_view)
+            latest_config["view"] = reported_view
+            config_message = {
+                "type": "session.config",
+                "version": "v1",
+                "payload": dict(latest_config),
+            }
+            await hub.publish("client", config_message)
+            await hub.publish("mirror", config_message)
         event = database.append_event(
             session_id,
             "live.metrics",
-            payload.payload,
+            metrics_payload,
             t_ms=payload.t_ms,
         )
         await hub.publish("client", event)
@@ -1427,6 +1602,17 @@ def create_app(
             artifacts=payload.artifacts,
             live_summary=payload.summary,
         )
+        if not settings.offline_analysis_enabled:
+            completed = await complete_without_analysis(
+                session_id,
+                payload.summary,
+                record["status"],
+            )
+            return {
+                "session_id": session_id,
+                "status": completed["status"],
+                "job_id": None,
+            }
         await set_session_status(
             session_id,
             target,
@@ -1550,6 +1736,10 @@ def create_app(
     @app.post("/dev/v1/sessions/{session_id}/stop")
     async def dev_stop(session_id: str, request: Request) -> dict[str, Any]:
         return await dev_command(session_id, "stop", request)
+
+    @app.post("/dev/v1/sessions/{session_id}/cancel")
+    async def dev_cancel(session_id: str, request: Request) -> dict[str, Any]:
+        return await dev_command(session_id, "cancel", request)
 
     async def websocket_stream(
         websocket: WebSocket,

@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from typing import Any
+from typing import Any, Iterable
 
 import cv2
 import numpy as np
 
 from .angle import Landmark
+from .calibration import CalibrationState
+from .form_rules import JOINT_IDS
 from .pose import PoseFrame
 from .state_machine import Phase
 
@@ -86,9 +88,15 @@ def draw_overlay(
     fps: float,
     paused: bool,
     show_metrics: bool = True,
+    highlight_joints: Iterable[str] = (),
 ) -> np.ndarray:
     output = frame.copy()
     height, width = output.shape[:2]
+    highlight_ids = {
+        JOINT_IDS[name]
+        for name in highlight_joints
+        if name in JOINT_IDS
+    }
     if pose.detected:
         for start_id, end_id in POSE_CONNECTIONS:
             if start_id >= len(pose.landmarks) or end_id >= len(pose.landmarks):
@@ -97,25 +105,38 @@ def draw_overlay(
             end = pose.landmarks[end_id]
             if min(start.visibility, end.visibility) < 0.4:
                 continue
+            highlighted = (
+                start_id in highlight_ids or end_id in highlight_ids
+            )
             cv2.line(
                 output,
                 (int(start.x * width), int(start.y * height)),
                 (int(end.x * width), int(end.y * height)),
-                (44, 220, 150),
-                2,
+                (70, 88, 255) if highlighted else (44, 220, 150),
+                4 if highlighted else 2,
                 cv2.LINE_AA,
             )
         for landmark in pose.landmarks:
             if landmark.visibility < 0.4:
                 continue
+            center = (int(landmark.x * width), int(landmark.y * height))
             cv2.circle(
                 output,
-                (int(landmark.x * width), int(landmark.y * height)),
+                center,
                 3,
                 (255, 210, 60),
                 -1,
                 cv2.LINE_AA,
             )
+            if landmark.id in highlight_ids:
+                cv2.circle(
+                    output,
+                    center,
+                    8,
+                    (70, 88, 255),
+                    2,
+                    cv2.LINE_AA,
+                )
 
     if show_metrics:
         panel_width = min(280, max(220, width // 3))
@@ -165,4 +186,60 @@ def draw_overlay(
             cv2.LINE_AA,
         )
         output = cv2.addWeighted(overlay, 0.88, output, 0.12, 0)
+    return output
+
+
+def draw_calibration_overlay(
+    frame: np.ndarray,
+    pose: PoseFrame,
+    calibration: CalibrationState,
+) -> np.ndarray:
+    """Draw alignment guides on an already mirrored preview frame.
+
+    Text stays out of the frame because OpenCV cannot render Chinese with
+    ``putText``; the mirror page renders the guidance as HTML instead.
+    """
+    output = frame.copy()
+    height, width = output.shape[:2]
+    accent = (
+        (120, 235, 140) if calibration.completed else (67, 255, 217)
+    )
+    margin_x = int(width * 0.06)
+    margin_y = int(height * 0.04)
+    cv2.rectangle(
+        output,
+        (margin_x, margin_y),
+        (width - margin_x, height - margin_y),
+        accent,
+        2,
+        cv2.LINE_AA,
+    )
+    dash = max(12, height // 24)
+    for y in range(0, height, dash):
+        cv2.line(
+            output,
+            (width // 2, y),
+            (width // 2, min(y + dash // 2, height)),
+            accent,
+            1,
+            cv2.LINE_AA,
+        )
+
+    if not pose.detected:
+        return output
+    visible = [point for point in pose.landmarks if point.visibility >= 0.4]
+    if not visible:
+        return output
+    left = int(max(0.0, min(point.x for point in visible)) * width)
+    right = int(min(1.0, max(point.x for point in visible)) * width)
+    top = int(max(0.0, min(point.y for point in visible)) * height)
+    bottom = int(min(1.0, max(point.y for point in visible)) * height)
+    cv2.rectangle(
+        output,
+        (left, top),
+        (right, bottom),
+        accent,
+        1,
+        cv2.LINE_AA,
+    )
     return output

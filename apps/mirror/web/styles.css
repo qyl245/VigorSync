@@ -33,6 +33,7 @@
   --danger-ink: #240807;
   --acid-dark: #758d17;
   --signal: #ff644d;
+  --amber: #f0c56b;
   --cyan: #86e8ff;
   --grid: rgba(217, 255, 67, 0.045);
   --signal-wash: rgba(255, 100, 77, 0.12);
@@ -414,6 +415,114 @@ input:focus {
   font-size: 0.72rem;
 }
 
+.recalibrate-button {
+  width: 100%;
+  margin-top: 12px;
+}
+
+.recalibrate-status {
+  min-height: 1.4em;
+  margin: 8px 0 0;
+  color: var(--muted-deep);
+  font-size: 0.74rem;
+}
+
+.calibration-panel {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 0 clamp(22px, 4vw, 48px) clamp(108px, 16vh, 148px);
+  pointer-events: none;
+}
+
+.calibration-card {
+  width: min(520px, 100%);
+  padding: 22px 24px;
+  border: 1px solid var(--acid-panel-line);
+  background: var(--surface-glass);
+  box-shadow: 0 20px 60px var(--shadow);
+  backdrop-filter: blur(16px);
+}
+
+.calibration-card h2 {
+  margin: 6px 0 10px;
+  font-size: clamp(1.4rem, 2.4vw, 2rem);
+}
+
+.calibration-hint {
+  margin: 0 0 16px;
+  color: var(--acid);
+  font-size: 1.05rem;
+  font-weight: 750;
+  line-height: 1.5;
+}
+
+.calibration-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  margin: 0 0 16px;
+  padding: 0;
+  list-style: none;
+}
+
+.calibration-steps li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted-deep);
+  font-size: 0.76rem;
+}
+
+.calibration-steps li span {
+  color: inherit;
+  font-family: var(--display);
+  font-size: 0.66rem;
+  letter-spacing: 0.08em;
+}
+
+.calibration-steps li.current {
+  color: var(--ink);
+}
+
+.calibration-steps li.current span {
+  color: var(--acid);
+}
+
+.calibration-steps li.done {
+  color: var(--acid);
+}
+
+.calibration-progress {
+  height: 4px;
+  overflow: hidden;
+  background: var(--line-medium);
+}
+
+.calibration-progress span {
+  display: block;
+  width: 0;
+  height: 100%;
+  background: var(--acid);
+  transition: width 220ms ease;
+}
+
+.calibration-view {
+  margin: 12px 0 0;
+  color: var(--acid);
+  font-size: 0.82rem;
+}
+
+#training-panel.calibrating .angle-card,
+#training-panel.calibrating .rep-cluster,
+#training-panel.calibrating .alert-card {
+  opacity: 0;
+  visibility: hidden;
+}
+
 .training-panel {
   position: fixed;
   inset: 0;
@@ -699,6 +808,24 @@ input:focus {
   backdrop-filter: blur(16px);
 }
 
+.alert-card[data-severity="medium"] {
+  border-left-color: var(--amber);
+  background: rgba(38, 30, 13, 0.9);
+}
+
+.alert-card[data-severity="low"] {
+  border-left-color: var(--cyan);
+  background: rgba(12, 30, 34, 0.9);
+}
+
+.alert-card[data-severity="medium"] .alert-kicker {
+  color: var(--amber);
+}
+
+.alert-card[data-severity="low"] .alert-kicker {
+  color: var(--cyan);
+}
+
 .alert-card strong {
   display: block;
   margin-top: 7px;
@@ -771,6 +898,20 @@ input:focus {
   background: var(--surface-control);
   color: var(--ink);
   backdrop-filter: blur(12px);
+}
+
+.speech-button[data-enabled="true"] {
+  border-color: rgba(217, 255, 67, 0.45);
+  color: var(--acid);
+}
+
+.speech-button[data-enabled="false"] {
+  color: var(--amber);
+}
+
+.speech-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.58;
 }
 
 .danger-button {
@@ -990,6 +1131,14 @@ input:focus {
   .alert-card {
     top: 130px;
     left: 18px;
+  }
+
+  .calibration-panel {
+    padding-bottom: 96px;
+  }
+
+  .calibration-card {
+    padding: 18px;
   }
 }
 

@@ -1,5 +1,6 @@
 const query = new URLSearchParams(window.location.search);
 const CORE_URL = (query.get("core") || "http://127.0.0.1:8011").replace(/\/$/, "");
+const LIVE_URL = (query.get("live") || "http://127.0.0.1:8020").replace(/\/$/, "");
 const THEME_COLORS = {
   dark: "#0b0d0c",
   light: "#f3f1e8",
@@ -20,6 +21,13 @@ const elements = {
   view: document.querySelector("#view"),
   targetReps: document.querySelector("#target-reps"),
   stream: document.querySelector("#stream"),
+  calibrationPanel: document.querySelector("#calibration-panel"),
+  calibrationHint: document.querySelector("#calibration-hint"),
+  calibrationProgressBar: document.querySelector("#calibration-progress-bar"),
+  calibrationView: document.querySelector("#calibration-view"),
+  calibrationSteps: document.querySelectorAll(".calibration-steps li"),
+  recalibrateButton: document.querySelector("#recalibrate-button"),
+  recalibrateStatus: document.querySelector("#recalibrate-status"),
   exerciseName: document.querySelector("#exercise-name"),
   connectionBadge: document.querySelector("#connection-badge"),
   elapsedTime: document.querySelector("#elapsed-time"),
@@ -34,7 +42,9 @@ const elements = {
   confidenceLabel: document.querySelector("#confidence-label"),
   fpsLabel: document.querySelector("#fps-label"),
   alert: document.querySelector("#alert"),
+  alertKicker: document.querySelector("#alert-kicker"),
   alertMessage: document.querySelector("#alert-message"),
+  speechButton: document.querySelector("#speech-button"),
   confirmDialog: document.querySelector("#confirm-dialog"),
   confirmTitle: document.querySelector("#confirm-title"),
   confirmMessage: document.querySelector("#confirm-message"),
@@ -66,11 +76,26 @@ const exerciseNames = {
   pushup: "俯卧撑",
 };
 
+const viewNames = {
+  front: "正面机位",
+  rear: "背面机位",
+  side_left: "左侧机位",
+  side_right: "右侧机位",
+  oblique_left: "左斜侧机位",
+  oblique_right: "右斜侧机位",
+};
+
+const calibrationStepOrder = ["body", "distance", "centering", "orientation"];
+
 const phaseNames = {
   up: "起始",
   down: "底部",
   transition: "移动中",
   unknown: "等待姿态",
+};
+
+const analysisStageNames = {
+  disabled: "离线分析已关闭",
 };
 
 let currentSession = null;
@@ -83,6 +108,8 @@ let alertTimer = null;
 let confirmResolver = null;
 let syncingSession = false;
 let summarySessionId = null;
+let calibrationState = null;
+let calibrationHideTimer = null;
 let lastMetrics = {
   reps: 0,
   confidence: 0,
@@ -114,6 +141,77 @@ async function request(path, options = {}) {
     throw new Error(message);
   }
   return response.json();
+}
+
+function liveOrigin() {
+  if (!currentSession?.ws_url) return null;
+  try {
+    const url = new URL(currentSession.ws_url);
+    url.protocol = url.protocol === "wss:" ? "https:" : "http:";
+    return url.origin;
+  } catch {
+    return null;
+  }
+}
+
+async function liveRequest(path, options = {}) {
+  const origin = liveOrigin();
+  if (!origin) throw new Error("实时服务地址不可用");
+  const response = await fetch(`${origin}${path}`, {
+    headers: { "Content-Type": "application/json" },
+    ...options,
+  });
+  if (!response.ok) {
+    let message = `语音服务请求失败 (${response.status})`;
+    try {
+      const body = await response.json();
+      message = body.error?.message || body.detail || message;
+    } catch {
+      // Keep the HTTP status message.
+    }
+    throw new Error(message);
+  }
+  return response.json();
+}
+
+function updateSpeechStatus(status) {
+  const available = Boolean(status) && status.available !== false;
+  const enabled = available && status?.enabled !== false;
+  elements.speechButton.disabled = !available || !currentSession?.session_id;
+  elements.speechButton.dataset.enabled = String(enabled);
+  elements.speechButton.setAttribute("aria-pressed", String(enabled));
+  elements.speechButton.textContent = !available
+    ? "语音不可用"
+    : enabled
+      ? "语音开启"
+      : "语音已静音";
+}
+
+async function refreshSpeechStatus() {
+  if (!currentSession?.session_id) return;
+  const status = await liveRequest(
+    `/dev/v1/sessions/${currentSession.session_id}/speech`,
+  );
+  updateSpeechStatus(status);
+}
+
+async function toggleSpeech() {
+  if (!currentSession?.session_id || elements.speechButton.disabled) return;
+  elements.speechButton.disabled = true;
+  try {
+    const enabled = elements.speechButton.dataset.enabled !== "true";
+    const status = await liveRequest(
+      `/dev/v1/sessions/${currentSession.session_id}/speech`,
+      {
+        method: "POST",
+        body: JSON.stringify({ enabled }),
+      },
+    );
+    updateSpeechStatus(status);
+  } catch (error) {
+    showAlert(error.message);
+    refreshSpeechStatus().catch(() => updateSpeechStatus(null));
+  }
 }
 
 async function ensureBootstrap() {
@@ -180,9 +278,23 @@ function updateMetrics(metrics) {
   elements.fpsLabel.textContent = fps ? `推理 ${fps.toFixed(1)} FPS` : "推理 -- FPS";
 }
 
-function showAlert(message) {
-  if (!message) return;
-  elements.alertMessage.textContent = message;
+function showAlert(input) {
+  const payload =
+    typeof input === "string"
+      ? { message: input, severity: "medium" }
+      : input || {};
+  if (!payload.message) return;
+  const severity = ["low", "medium", "high"].includes(payload.severity)
+    ? payload.severity
+    : "medium";
+  elements.alert.dataset.severity = severity;
+  elements.alertKicker.textContent =
+    severity === "high"
+      ? "FORM CORRECTION · 高优先级"
+      : severity === "low"
+        ? "FORM CORRECTION · 提示"
+        : "FORM CORRECTION";
+  elements.alertMessage.textContent = payload.message;
   elements.alert.hidden = false;
   window.clearTimeout(alertTimer);
   alertTimer = window.setTimeout(() => {
@@ -245,6 +357,12 @@ function isLiveStatus(status) {
   return ["created", "preparing", "active", "paused"].includes(status);
 }
 
+function updateStopButton(status) {
+  elements.stopButton.disabled = status === "stopping";
+  elements.stopButton.textContent =
+    status === "stopping" ? "正在结束…" : "结束训练";
+}
+
 function showHome() {
   elements.homePanel.hidden = false;
   elements.setupPanel.hidden = true;
@@ -286,6 +404,75 @@ function resetMetrics() {
   };
 }
 
+function resetCalibrationUi() {
+  window.clearTimeout(calibrationHideTimer);
+  calibrationHideTimer = null;
+  calibrationState = null;
+  elements.calibrationPanel.hidden = true;
+  elements.calibrationView.hidden = true;
+  elements.calibrationHint.textContent =
+    "请站到镜子前，完整展示头部与脚部";
+  elements.calibrationProgressBar.style.width = "0%";
+  elements.calibrationSteps.forEach((item) => {
+    item.classList.remove("done", "current");
+  });
+  elements.trainingPanel.classList.remove("calibrating");
+}
+
+function updateCalibration(payload) {
+  if (!payload) return;
+  calibrationState = payload;
+  elements.calibrationPanel.hidden = false;
+  elements.trainingPanel.classList.add("calibrating");
+  elements.calibrationHint.textContent =
+    payload.hint || "请站到镜子前，完整展示头部与脚部";
+  const progress = Math.max(0, Math.min(1, Number(payload.progress) || 0));
+  elements.calibrationProgressBar.style.width = `${Math.round(progress * 100)}%`;
+  const currentIndex = calibrationStepOrder.indexOf(payload.step);
+  elements.calibrationSteps.forEach((item) => {
+    const index = calibrationStepOrder.indexOf(item.dataset.step);
+    item.classList.toggle(
+      "done",
+      Boolean(payload.completed) || (currentIndex >= 0 && currentIndex > index),
+    );
+    item.classList.toggle(
+      "current",
+      !payload.completed && item.dataset.step === payload.step,
+    );
+  });
+  if (!payload.completed) return;
+  elements.trainingPanel.classList.remove("calibrating");
+  const viewLabel = viewNames[payload.recommended_view];
+  elements.calibrationView.textContent = viewLabel
+    ? `推荐机位：${viewLabel}`
+    : "机位已就绪，开始训练。";
+  elements.calibrationView.hidden = false;
+  window.clearTimeout(calibrationHideTimer);
+  calibrationHideTimer = window.setTimeout(() => {
+    elements.calibrationPanel.hidden = true;
+    elements.calibrationView.hidden = true;
+    calibrationHideTimer = null;
+  }, 1800);
+}
+
+async function resetCalibrationProfile() {
+  if (elements.recalibrateButton.disabled) return;
+  elements.recalibrateButton.disabled = true;
+  elements.recalibrateStatus.textContent = "正在重置…";
+  try {
+    const response = await fetch(`${LIVE_URL}/dev/v1/calibration/reset`, {
+      method: "POST",
+    });
+    if (!response.ok) throw new Error(`请求失败 (${response.status})`);
+    elements.recalibrateStatus.textContent =
+      "已重置，下次启动将重新校准机位。";
+  } catch (error) {
+    elements.recalibrateStatus.textContent = `重置失败：${error.message}`;
+  } finally {
+    elements.recalibrateButton.disabled = false;
+  }
+}
+
 function closeLiveSocket() {
   window.clearTimeout(reconnectTimer);
   reconnectTimer = null;
@@ -319,7 +506,9 @@ function connectLiveSocket() {
     if (message.type === "live.metrics") {
       updateMetrics(message.payload);
     } else if (message.type === "form.alert") {
-      showAlert(message.payload.message);
+      showAlert(message.payload);
+    } else if (message.type === "calibration.state") {
+      updateCalibration(message.payload);
     } else if (message.type === "session.state") {
       handleSessionState(message.session_id, message.payload);
     }
@@ -425,7 +614,9 @@ function handleMirrorMessage(message) {
   if (message.type === "live.metrics") {
     updateMetrics(message.payload);
   } else if (message.type === "form.alert") {
-    showAlert(message.payload.message);
+    showAlert(message.payload);
+  } else if (message.type === "calibration.state") {
+    updateCalibration(message.payload);
   } else if (message.type === "session.state") {
     handleSessionState(message.session_id, message.payload);
   } else if (message.type === "report.progress") {
@@ -454,14 +645,25 @@ function handleSessionState(sessionId, payload) {
     elements.phaseLabel.textContent = "已暂停";
   } else if (status === "active") {
     elements.pauseButton.textContent = "暂停";
+    updateStopButton(status);
     setConnection("实时连接", true);
+    if (calibrationState && !calibrationState.completed) {
+      elements.calibrationPanel.hidden = true;
+      elements.trainingPanel.classList.remove("calibrating");
+    }
+  } else if (["created", "preparing"].includes(status)) {
+    updateStopButton(status);
+  } else if (status === "stopping") {
+    updateStopButton(status);
   } else if (status === "failed") {
     setConnection("发生错误");
-    elements.analysisStatusText.textContent = "分析失败";
-    elements.analysisProgressBar.style.width = "0%";
-    showAlert("训练或离线分析发生错误，请查看历史记录。");
+    showSummary(sessionId).catch((error) => {
+      restart();
+      showSetupError(error.message || "训练发生错误，请重新开始。");
+    });
   } else if (status === "cancelled") {
     restart();
+    showHome();
   } else if (["analyzing", "completed"].includes(status)) {
     showSummary(sessionId).catch((error) => {
       setConnection("会话已结束");
@@ -474,7 +676,7 @@ function updateAnalysisProgress(payload) {
   if (!payload) return;
   const progress = Math.max(0, Math.min(1, Number(payload.progress) || 0));
   elements.analysisStatusText.textContent =
-    `${payload.stage || "queued"} · ${Math.round(progress * 100)}%`;
+    `${analysisStageNames[payload.stage] || payload.stage || "queued"} · ${Math.round(progress * 100)}%`;
   elements.analysisProgressBar.style.width = `${progress * 100}%`;
 }
 
@@ -501,7 +703,8 @@ function applyReportReady(message) {
 }
 
 async function waitUntilReady(sessionId) {
-  for (let attempt = 0; attempt < 120; attempt += 1) {
+  let idleAttempts = 0;
+  while (idleAttempts < 240) {
     if (currentSession?.session_id !== sessionId) return;
     const session = await request(`/dev/v1/sessions/${sessionId}`);
     if (currentSession?.session_id !== sessionId) return;
@@ -517,6 +720,11 @@ async function waitUntilReady(sessionId) {
     }
     if (session.status === "failed") {
       throw new Error(session.error?.message || "摄像头或姿态模型启动失败");
+    }
+    if (calibrationState && !calibrationState.completed) {
+      idleAttempts = 0;
+    } else {
+      idleAttempts += 1;
     }
     await new Promise((resolve) => window.setTimeout(resolve, 250));
   }
@@ -546,6 +754,7 @@ async function attachSession(session, { waitForReady = true } = {}) {
     jointNames[currentSession.exercise] || "关节角度";
   applyDraftConfig(currentSession);
   if (enteringTraining) {
+    resetCalibrationUi();
     elements.targetProgressText.textContent =
       `0 / ${currentSession.target_reps}`;
     elements.repCount.textContent = "0";
@@ -558,7 +767,9 @@ async function attachSession(session, { waitForReady = true } = {}) {
   elements.pauseButton.textContent =
     currentSession.status === "paused" ? "继续" : "暂停";
   updateTrainingControls();
+  updateStopButton(currentSession.status);
   elements.repCluster.classList.remove("target-hit");
+  refreshSpeechStatus().catch(() => updateSpeechStatus(null));
 
   if (elements.stream.dataset.sessionId !== currentSession.session_id) {
     if (currentSession.stream_url) {
@@ -733,10 +944,22 @@ async function stopSession() {
     });
     await showSummary(result.session_id, result);
   } catch (error) {
-    showAlert(error.message);
+    try {
+      const detail = await request(
+        `/dev/v1/sessions/${sessionId}`,
+      );
+      if (["completed", "cancelled", "failed"].includes(detail.status)) {
+        await showSummary(detail.session_id, detail);
+      } else {
+        showAlert(error.message);
+      }
+    } catch {
+      showAlert(error.message);
+    }
   } finally {
     elements.stopButton.disabled = false;
-    elements.stopButton.textContent = "结束训练";
+    updateTrainingControls();
+    updateStopButton(currentSession?.status);
   }
 }
 
@@ -754,6 +977,7 @@ async function showSummary(sessionId, detail = null) {
   closeLiveSocket();
   elements.stream.removeAttribute("src");
   delete elements.stream.dataset.sessionId;
+  resetCalibrationUi();
   elements.homePanel.hidden = true;
   elements.trainingPanel.hidden = true;
   elements.setupPanel.hidden = true;
@@ -776,7 +1000,13 @@ async function showSummary(sessionId, detail = null) {
   elements.openReportButton.hidden = true;
   elements.analysisFinding.hidden = true;
   elements.analysisStatusText.textContent =
-    session.analysis?.stage || "queued";
+    session.status === "failed"
+      ? "训练失败"
+      : session.status === "cancelled"
+        ? "训练已取消"
+        : analysisStageNames[session.analysis?.stage] ||
+          session.analysis?.stage ||
+          "queued";
   elements.analysisProgressBar.style.width =
     `${Math.round((Number(session.analysis?.progress) || 0) * 100)}%`;
   if (session.report_url) {
@@ -794,16 +1024,20 @@ function restart() {
   currentSession = null;
   updateTrainingControls();
   summarySessionId = null;
+  resetCalibrationUi();
   resetMetrics();
   elements.stream.removeAttribute("src");
   delete elements.stream.dataset.sessionId;
   showHome();
   elements.setupError.textContent = "";
   elements.pauseButton.textContent = "暂停";
+  updateStopButton(null);
+  updateSpeechStatus(null);
   elements.openReportButton.hidden = true;
 }
 
 elements.startForm.addEventListener("submit", startSession);
+elements.speechButton.addEventListener("click", toggleSpeech);
 elements.pauseButton.addEventListener("click", togglePause);
 elements.cancelButton.addEventListener("click", cancelStart);
 elements.confirmSafe.addEventListener("click", () => settleConfirmation(false));
@@ -822,6 +1056,7 @@ elements.restartButton.addEventListener("click", () => {
 });
 elements.homeOpenSetup.addEventListener("click", showSetup);
 elements.setupBackHome.addEventListener("click", showHome);
+elements.recalibrateButton.addEventListener("click", resetCalibrationProfile);
 
 async function initializeMirror() {
   try {

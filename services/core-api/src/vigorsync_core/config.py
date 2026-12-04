@@ -10,6 +10,20 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
 
 
+def _env_bool(name: str, default: bool) -> bool:
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _env_optional_float(name: str) -> float | None:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return None
+    return float(raw)
+
+
 @dataclass(frozen=True, slots=True)
 class Settings:
     project_root: Path
@@ -22,10 +36,13 @@ class Settings:
     offline_url: str = "http://127.0.0.1:8030"
     offline_internal_token: str = "vigorsync-offline-dev"
     offline_data_root: Path | None = None
+    offline_analysis_enabled: bool = True
     mirror_token: str = "vigorsync-mirror-dev"
     pairing_code: str = "482913"
-    weather_latitude: float = 31.2304
-    weather_longitude: float = 121.4737
+    weather_latitude: float | None = 22.5431
+    weather_longitude: float | None = 114.0579
+    weather_location: str | None = "深圳"
+    weather_ip_geolocation: bool = True
     discovery_enabled: bool = True
     discovery_port: int = 8765
     mirror_name: str = "VigorSync Mirror"
@@ -72,16 +89,29 @@ class Settings:
                     str(webdata / "offline"),
                 )
             ).resolve(),
+            offline_analysis_enabled=_env_bool(
+                "VIGORYSYNC_OFFLINE_ANALYSIS_ENABLED",
+                True,
+            ),
             mirror_token=os.getenv(
                 "VIGORSYNC_MIRROR_TOKEN",
                 "vigorsync-mirror-dev",
             ),
             pairing_code=os.getenv("VIGORSYNC_PAIRING_CODE", "482913"),
-            weather_latitude=float(
-                os.getenv("VIGORSYNC_WEATHER_LATITUDE", "31.2304")
+            weather_latitude=(
+                _env_optional_float("VIGORSYNC_WEATHER_LATITUDE")
+                or 22.5431
             ),
-            weather_longitude=float(
-                os.getenv("VIGORSYNC_WEATHER_LONGITUDE", "121.4737")
+            weather_longitude=(
+                _env_optional_float("VIGORSYNC_WEATHER_LONGITUDE")
+                or 114.0579
+            ),
+            weather_location=(
+                os.getenv("VIGORSYNC_WEATHER_LOCATION") or "深圳"
+            ),
+            weather_ip_geolocation=_env_bool(
+                "VIGORYSYNC_WEATHER_IP_GEOLOCATION",
+                True,
             ),
             discovery_enabled=os.getenv(
                 "VIGORYSYNC_DISCOVERY_ENABLED",

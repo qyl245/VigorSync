@@ -196,6 +196,7 @@ class Database:
     def update_session(self, session_id: str, **changes: Any) -> dict[str, Any]:
         allowed = {
             "status",
+            "view",
             "started_at",
             "ended_at",
             "job_id",

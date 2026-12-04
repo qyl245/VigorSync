@@ -66,7 +66,7 @@ class FakePose:
         else:
             angle = 175.0
         self.index += 1
-        landmarks = tuple(
+        landmarks = [
             Landmark(
                 id=index,
                 x=0.5,
@@ -75,13 +75,38 @@ class FakePose:
                 visibility=0.95,
             )
             for index in range(33)
-        )
+        ]
+        landmarks[11] = Landmark(11, 0.72, 0.34, 0.0, 0.95)
+        landmarks[12] = Landmark(12, 0.72, 0.36, 0.0, 0.95)
+        landmarks[23] = Landmark(23, 0.48, 0.64, 0.0, 0.95)
+        landmarks[24] = Landmark(24, 0.48, 0.66, 0.0, 0.95)
+        landmarks[27] = Landmark(27, 0.48, 0.88, 0.0, 0.95)
+        landmarks[28] = Landmark(28, 0.48, 0.88, 0.0, 0.95)
         return PoseFrame(
             detected=True,
             confidence=0.95,
-            landmarks=landmarks,
+            landmarks=tuple(landmarks),
             angle=AngleObservation(angle, 0.95, angle, angle),
         )
+
+    def close(self) -> None:
+        return None
+
+
+class RecordingSpeechBackend:
+    name = "recording-test"
+
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    def speak(self, text: str) -> None:
+        self.calls.append(text)
+
+    def warm(self, texts: tuple[str, ...]) -> None:
+        del texts
+
+    def stop(self) -> None:
+        return None
 
     def close(self) -> None:
         return None
@@ -210,7 +235,15 @@ class RuntimeTests(unittest.TestCase):
                     ),
                 )
             self.assertIn("rep.completed", event_types)
+            self.assertIn("form.alert", event_types)
             self.assertIn("session.state", event_types)
+            form_alerts = [
+                json.loads(line)
+                for line in event_lines
+                if json.loads(line)["type"] == "form.alert"
+            ]
+            self.assertTrue(form_alerts)
+            self.assertTrue(form_alerts[0]["payload"]["joints"])
 
     def test_runtime_caps_inference_frequency(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
@@ -312,6 +345,64 @@ class RuntimeTests(unittest.TestCase):
             time.sleep(0.2)
             result = runtime.stop()
             self.assertGreater(result["summary"]["elapsed_s"], paused_later + 0.1)
+
+    def test_runtime_speaks_target_milestone_and_disables_on_stop(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            settings = Settings(
+                project_root=root,
+                session_root=root / "sessions",
+                host="127.0.0.1",
+                port=8020,
+                camera_index=0,
+                camera_width=64,
+                camera_height=48,
+                camera_fps=30,
+                camera_backend="auto",
+                jpeg_quality=80,
+                pose_model_complexity=0,
+                min_visibility=0.5,
+                metric_hz=5,
+                internal_token=None,
+                enable_dev_api=True,
+                allowed_origins=(),
+                inference_fps=120.0,
+                preview_fps=15.0,
+                tts_enabled=True,
+            )
+            request = SessionRequest(
+                session_id="s_speech_test",
+                exercise="squat",
+                view="side_left",
+                target_reps=1,
+                session_dir=root / "sessions" / "s_speech_test",
+                source_kind="video",
+            )
+            backend = RecordingSpeechBackend()
+            runtime = SessionRuntime(
+                request,
+                settings,
+                source_factory=lambda: FakeSource(),
+                estimator_factory=FakePose,
+                speech_backend_factory=lambda: backend,
+                recording_fps=30,
+            )
+            runtime.start()
+            deadline = time.monotonic() + 3
+            while (
+                runtime.status != "active"
+                and time.monotonic() < deadline
+            ):
+                time.sleep(0.02)
+            time.sleep(1.85)
+            result = runtime.stop()
+
+            self.assertEqual("finalized", result["status"])
+            self.assertIn("目标完成", backend.calls)
+            speech = runtime.speech_status
+            self.assertGreaterEqual(speech["queued_total"], 1)
+            self.assertGreaterEqual(speech["spoken_total"], 1)
+            self.assertFalse(speech["enabled"])
 
 
 if __name__ == "__main__":

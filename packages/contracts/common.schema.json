@@ -84,6 +84,88 @@
         "unknown"
       ]
     },
+    "CalibrationStep": {
+      "type": "string",
+      "enum": [
+        "body",
+        "distance",
+        "centering",
+        "orientation",
+        "completed"
+      ]
+    },
+    "CalibrationState": {
+      "type": "object",
+      "required": [
+        "step",
+        "step_index",
+        "total_steps",
+        "hint",
+        "hint_code",
+        "progress",
+        "completed"
+      ],
+      "properties": {
+        "step": {
+          "$ref": "#/$defs/CalibrationStep"
+        },
+        "step_index": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5
+        },
+        "total_steps": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10
+        },
+        "hint": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "hint_code": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "progress": {
+          "$ref": "#/$defs/Confidence"
+        },
+        "recommended_view": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/View"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "completed": {
+          "type": "boolean"
+        },
+        "metrics": {
+          "type": "object",
+          "properties": {
+            "body_span": {
+              "type": ["number", "null"]
+            },
+            "center_offset": {
+              "type": ["number", "null"]
+            },
+            "shoulder_ratio": {
+              "type": ["number", "null"]
+            },
+            "shoulder_depth_diff": {
+              "type": ["number", "null"]
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
     "AlertSeverity": {
       "type": "string",
       "enum": [
@@ -104,6 +186,8 @@
         "pushup_depth_insufficient",
         "pushup_body_line_break",
         "pushup_hip_sag",
+        "pushup_hip_pike",
+        "pushup_elbow_flare",
         "pushup_asymmetry",
         "pushup_tempo_inconsistent",
         "pushup_stability_low"

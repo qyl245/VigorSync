@@ -58,6 +58,7 @@ class SessionManager:
         session_dir: str | None = None,
         source_kind: str = "camera",
         video_path: str | None = None,
+        calibration_required: bool = False,
     ) -> SessionRuntime:
         if exercise not in {"squat", "pushup"}:
             raise ValueError("exercise must be squat or pushup")
@@ -91,6 +92,7 @@ class SessionManager:
                 session_dir=directory,
                 source_kind=source_kind,
                 video_path=video,
+                calibration_required=calibration_required,
             )
             runtime = SessionRuntime(request, self.settings)
             self._sessions[session_id] = runtime
@@ -117,6 +119,14 @@ class SessionManager:
     def stop(self, session_id: str) -> dict[str, Any]:
         runtime = self.get(session_id)
         return runtime.stop()
+
+    def set_speech_enabled(
+        self,
+        session_id: str,
+        enabled: bool,
+    ) -> dict[str, Any]:
+        runtime = self.get(session_id)
+        return runtime.set_speech_enabled(enabled)
 
     def close_all(self) -> None:
         with self._lock:

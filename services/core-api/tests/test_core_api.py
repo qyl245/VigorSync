@@ -7,8 +7,10 @@ from contextlib import closing
 import tempfile
 from datetime import datetime, timedelta
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
@@ -20,6 +22,7 @@ from vigorsync_core.app import create_app
 from vigorsync_core.config import Settings
 from vigorsync_core.discovery import build_discovery_response
 from vigorsync_core.db import Database
+from vigorsync_core.live_client import LiveEngineError
 
 
 class FakeLive:
@@ -77,10 +80,12 @@ class FakeOffline:
     def __init__(self) -> None:
         self.jobs: dict[str, dict[str, Any]] = {}
         self.calls: list[tuple[str, str]] = []
+        self.payloads: list[dict[str, Any]] = []
 
     async def enqueue(self, payload: dict[str, Any]) -> dict[str, Any]:
         job_id = payload["job_id"]
         self.calls.append(("enqueue", job_id))
+        self.payloads.append(dict(payload))
         self.jobs[job_id] = {
             "job_id": job_id,
             "status": "queued",
@@ -125,6 +130,36 @@ class FakeOffline:
 
     async def health(self) -> dict[str, Any]:
         return {"status": "ok"}
+
+
+class FakeWeatherResponse:
+    def __init__(self, payload: dict[str, Any]) -> None:
+        self.payload = payload
+
+    def raise_for_status(self) -> None:
+        return None
+
+    def json(self) -> dict[str, Any]:
+        return self.payload
+
+
+class FakeWeatherClient:
+    payload: dict[str, Any] = {}
+    error: Exception | None = None
+
+    def __init__(self, *_: Any, **__: Any) -> None:
+        pass
+
+    async def __aenter__(self) -> "FakeWeatherClient":
+        return self
+
+    async def __aexit__(self, *_: Any) -> None:
+        return None
+
+    async def get(self, _: str) -> FakeWeatherResponse:
+        if self.error is not None:
+            raise self.error
+        return FakeWeatherResponse(self.payload)
 
 
 class CoreApiTests(unittest.TestCase):
@@ -177,6 +212,55 @@ class CoreApiTests(unittest.TestCase):
         )
         self.assertEqual(200, response.status_code, response.text)
         return response.json()
+
+    def test_weather_uses_configured_location_and_persistent_cache(self) -> None:
+        settings = replace(
+            self.settings,
+            weather_latitude=23.1167,
+            weather_longitude=113.25,
+            weather_location="Guangzhou",
+            weather_ip_geolocation=False,
+        )
+        app = create_app(settings, self.live, self.offline)
+        FakeWeatherClient.error = None
+        FakeWeatherClient.payload = {
+            "current": {
+                "temperature_2m": 20.4,
+                "relative_humidity_2m": 61,
+                "weather_code": 2,
+            },
+            "daily": {
+                "temperature_2m_min": [16.0],
+                "temperature_2m_max": [25.0],
+            },
+        }
+        with patch(
+            "vigorsync_core.app.httpx.AsyncClient",
+            FakeWeatherClient,
+        ):
+            with TestClient(app) as client:
+                response = client.get("/dev/v1/weather")
+        self.assertEqual(200, response.status_code)
+        payload = response.json()
+        self.assertEqual("ok", payload["status"])
+        self.assertEqual("Guangzhou", payload["location"])
+        self.assertEqual("config", payload["location_source"])
+        self.assertEqual(20.4, payload["temperature_c"])
+
+        cached_app = create_app(settings, self.live, self.offline)
+        FakeWeatherClient.error = RuntimeError("provider offline")
+        with patch(
+            "vigorsync_core.app.httpx.AsyncClient",
+            FakeWeatherClient,
+        ):
+            with TestClient(cached_app) as client:
+                cached_response = client.get("/dev/v1/weather")
+        self.assertEqual(200, cached_response.status_code)
+        cached_payload = cached_response.json()
+        self.assertEqual("ok", cached_payload["status"])
+        self.assertTrue(cached_payload["cached"])
+        self.assertTrue(cached_payload["stale"])
+        self.assertEqual("Guangzhou", cached_payload["location"])
 
     def test_session_control_and_idempotency(self) -> None:
         session = self.create_session()
@@ -497,6 +581,163 @@ class CoreApiTests(unittest.TestCase):
             1,
             len([call for call in self.live.calls if call[0] == "start"]),
         )
+
+    def test_start_session_keeps_requested_view(self) -> None:
+        started = self.client.post(
+            "/api/v1/sessions/start",
+            headers={
+                "Authorization": f"Bearer {self.token}",
+                "Idempotency-Key": "calibration-off-1",
+            },
+            json={"exercise": "squat", "view": "rear", "target_reps": 5},
+        )
+        self.assertEqual(200, started.status_code, started.text)
+        self.assertEqual("rear", started.json()["view"])
+        self.assertFalse(
+            any(call[0].startswith("calibration") for call in self.live.calls)
+        )
+
+    def test_live_state_view_updates_session(self) -> None:
+        session = self.create_session()
+        session_id = session["session_id"]
+        started = self.client.post(
+            f"/api/v1/sessions/{session_id}/start",
+            headers={
+                "Authorization": f"Bearer {self.token}",
+                "Idempotency-Key": "view-sync-1",
+            },
+        )
+        self.assertEqual(200, started.status_code, started.text)
+        self.assertEqual("front", started.json()["view"])
+
+        state = self.client.post(
+            f"/api/v1/internal/sessions/{session_id}/state",
+            json={
+                "status": "active",
+                "t_ms": 100,
+                "payload": {
+                    "exercise": "squat",
+                    "view": "side_left",
+                    "phase": "up",
+                    "reps": 0,
+                    "confidence": 0.9,
+                    "fps": 18.0,
+                    "paused": False,
+                },
+            },
+        )
+        self.assertEqual(200, state.status_code, state.text)
+        fetched = self.client.get(
+            f"/api/v1/sessions/{session_id}",
+            headers={"Authorization": f"Bearer {self.token}"},
+        )
+        self.assertEqual("side_left", fetched.json()["view"])
+        events = self.client.get(
+            f"/api/v1/sessions/{session_id}/events",
+            headers={"Authorization": f"Bearer {self.token}"},
+        ).json()["items"]
+        metrics = [
+            item for item in events if item["type"] == "live.metrics"
+        ][-1]
+        self.assertNotIn("view", metrics["payload"])
+
+    def test_dev_cancel_is_available_while_preparing(self) -> None:
+        started = self.client.post(
+            "/dev/v1/sessions",
+            json={
+                "exercise": "squat",
+                "view": "front",
+                "target_reps": 10,
+            },
+        )
+        self.assertEqual(200, started.status_code, started.text)
+        self.assertEqual("preparing", started.json()["status"])
+
+        cancelled = self.client.post(
+            f"/dev/v1/sessions/{started.json()['session_id']}/cancel",
+            json={},
+        )
+        self.assertEqual(200, cancelled.status_code, cancelled.text)
+        self.assertEqual("cancelled", cancelled.json()["status"])
+        self.assertTrue(
+            any(call[0] == "stop" for call in self.live.calls),
+        )
+
+    def test_offline_analysis_can_be_disabled_for_live_testing(self) -> None:
+        root = Path(self.temp.name) / "disabled"
+        settings = replace(
+            self.settings,
+            db_path=root / "core.db",
+            session_root=root / "sessions",
+            offline_data_root=root / "offline",
+            offline_analysis_enabled=False,
+        )
+        live = FakeLive(root)
+        offline = FakeOffline()
+        client = TestClient(create_app(settings, live, offline))
+        claimed = client.post(
+            "/api/v1/pairing/claim",
+            json={
+                "pairing_code": "123456",
+                "device_name": "Test Phone",
+                "platform": "android",
+            },
+        ).json()
+        headers = {
+            "Authorization": f"Bearer {claimed['token']}",
+            "Idempotency-Key": "disabled-create",
+        }
+        session = client.post(
+            "/api/v1/sessions",
+            headers=headers,
+            json={"exercise": "squat", "view": "front", "target_reps": 5},
+        ).json()
+        session_id = session["session_id"]
+        client.post(
+            f"/api/v1/sessions/{session_id}/start",
+            headers={
+                **headers,
+                "Idempotency-Key": "disabled-start",
+            },
+        )
+        client.post(
+            f"/api/v1/internal/sessions/{session_id}/state",
+            json={
+                "status": "active",
+                "t_ms": 300,
+                "payload": {
+                    "exercise": "squat",
+                    "phase": "down",
+                    "reps": 4,
+                    "confidence": 0.9,
+                    "fps": 12.0,
+                    "paused": False,
+                },
+            },
+        )
+        stopped = client.post(
+            f"/api/v1/sessions/{session_id}/stop",
+            headers={
+                **headers,
+                "Idempotency-Key": "disabled-stop",
+            },
+        )
+        self.assertEqual(200, stopped.status_code, stopped.text)
+        self.assertEqual("completed", stopped.json()["status"])
+        self.assertIsNone(stopped.json()["job_id"])
+        self.assertEqual([], offline.calls)
+        detail = client.get(f"/dev/v1/sessions/{session_id}").json()
+        self.assertEqual("disabled", detail["analysis"]["stage"])
+        self.assertIsNone(detail["analysis"]["job_id"])
+        self.assertEqual(
+            "analysis_disabled",
+            detail["analysis"]["summary"]["status"],
+        )
+        self.assertIsNone(detail["report_url"])
+        self.assertEqual(8, detail["live_summary"]["reps"])
+        health = client.get("/api/v1/health").json()
+        self.assertEqual("ok", health["status"])
+        self.assertEqual("disabled", health["offline_worker"])
 
     def test_mirror_websocket_snapshot(self) -> None:
         self.create_session()
@@ -1026,6 +1267,10 @@ class CoreApiTests(unittest.TestCase):
         )
         self.assertEqual(200, stopped.status_code, stopped.text)
         job_id = stopped.json()["job_id"]
+        self.assertEqual(
+            "/tmp/events.jsonl",
+            self.offline.payloads[-1]["realtime_events_path"],
+        )
         ticket = "report-ticket-test"
         summary = {
             "rep_count": 8,

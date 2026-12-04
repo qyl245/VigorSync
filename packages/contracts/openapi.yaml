@@ -182,7 +182,7 @@ components:
           enum: [ok, unavailable, unknown]
         offline_worker:
           type: string
-          enum: [ok, unavailable, unknown]
+          enum: [ok, unavailable, unknown, disabled]
       additionalProperties: false
 
     PairingClaimRequest:
@@ -312,6 +312,11 @@ components:
           items:
             type: object
             additionalProperties: true
+        realtime_review:
+          oneOf:
+            - type: object
+              additionalProperties: true
+            - type: 'null'
       additionalProperties: false
 
     SessionReport:
@@ -393,7 +398,8 @@ components:
         status:
           $ref: ./common.schema.json#/$defs/SessionStatus
         job_id:
-          $ref: ./common.schema.json#/$defs/JobId
+          type: [string, 'null']
+          pattern: '^job_[A-Za-z0-9_-]{6,64}$'
       additionalProperties: false
 
     LiveStartRequest:
@@ -453,6 +459,58 @@ components:
           $ref: ./common.schema.json#/$defs/SessionArtifacts
         summary:
           $ref: ./common.schema.json#/$defs/LiveSummary
+      additionalProperties: false
+
+    SpeechControlRequest:
+      type: object
+      required: [enabled]
+      properties:
+        enabled:
+          type: boolean
+      additionalProperties: false
+
+    SpeechStatus:
+      type: object
+      required:
+        - backend
+        - enabled
+        - available
+        - state
+        - queued
+        - queued_total
+        - spoken_total
+        - dropped_total
+        - current
+        - last_spoken
+        - last_error
+      properties:
+        backend:
+          type: string
+        enabled:
+          type: boolean
+        available:
+          type: boolean
+        state:
+          type: string
+          enum: [idle, warming, queued, speaking, muted, unavailable, closed]
+        queued:
+          type: integer
+          minimum: 0
+        queued_total:
+          type: integer
+          minimum: 0
+        spoken_total:
+          type: integer
+          minimum: 0
+        dropped_total:
+          type: integer
+          minimum: 0
+        current:
+          type: [string, 'null']
+        last_spoken:
+          type: [string, 'null']
+        last_error:
+          type: [string, 'null']
       additionalProperties: false
 
     SessionSnapshotMessage:
@@ -2079,6 +2137,56 @@ paths:
         '409':
           $ref: '#/components/responses/Conflict'
 
+  /internal/v1/sessions/{session_id}/speech:
+    get:
+      tags: [live-engine]
+      operationId: getLiveSpeechStatus
+      summary: Read local TTS queue and availability state
+      servers:
+        - url: http://127.0.0.1:8020
+      security:
+        - internalToken: []
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+      responses:
+        '200':
+          description: Current speech state.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SpeechStatus'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    post:
+      tags: [live-engine]
+      operationId: setLiveSpeechEnabled
+      summary: Mute or resume local TTS for the active session
+      servers:
+        - url: http://127.0.0.1:8020
+      security:
+        - internalToken: []
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SpeechControlRequest'
+      responses:
+        '200':
+          description: Updated speech state.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SpeechStatus'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
   /live/{session_id}/stream.mjpg:
     get:
       tags: [live-engine]
@@ -2147,14 +2255,15 @@ paths:
       operationId: connectLiveEngineWebSocket
       summary: Loopback Live Engine WebSocket carrying high-rate events
       description: |
-        Emits live.metrics at 5-10 Hz plus rep.completed, form.alert and
-        session.state. Payloads are defined by live-event.schema.json.
+        Emits live.metrics at 5-10 Hz plus rep.completed, form.alert,
+        session.state and calibration.state. Payloads are defined by
+        live-event.schema.json.
       servers:
         - url: ws://127.0.0.1:8020
       security: []
       x-websocket: true
       x-loopback-only: true
-      x-message-types: [live.metrics, rep.completed, form.alert, session.state]
+      x-message-types: [live.metrics, rep.completed, form.alert, session.state, calibration.state]
       x-event-schema: ./live-event.schema.json
       parameters:
         - $ref: '#/components/parameters/SessionId'
