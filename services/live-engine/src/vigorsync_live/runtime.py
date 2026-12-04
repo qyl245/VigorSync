@@ -20,6 +20,7 @@ from .angle import (
     plank_posture_valid,
     pushup_posture_valid,
 )
+from .calibration import CalibrationEvaluator, CalibrationState
 from .capture import FrameSource
 from .config import Settings
 from .core_reporter import CoreReporter
@@ -27,7 +28,7 @@ from .cue_policy import CuePolicy, SpeechCue
 from .form_aggregator import FaultAggregator
 from .form_rules import FormFaultDetector
 from .issue_catalog import live_speech_texts
-from .overlay import draw_overlay, mirror_pose_for_display
+from .overlay import draw_calibration_overlay, draw_overlay, mirror_pose_for_display
 from .pose import PoseEstimator, PoseFrame
 from .speech import (
     SilentSpeechBackend,
@@ -41,7 +42,13 @@ from .state_machine import (
     RepCompleted,
     StateMachine,
 )
-from .storage import JsonlWriter, utc_now
+from .storage import (
+    CALIBRATION_SCHEMA_VERSION,
+    CALIBRATION_VIEWS,
+    JsonlWriter,
+    utc_now,
+    write_calibration_profile,
+)
 from .video import AsyncVideoRecorder
 
 
@@ -68,6 +75,7 @@ class SessionRequest:
     session_dir: Path
     source_kind: str = "camera"
     video_path: Path | None = None
+    calibration_required: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,6 +111,7 @@ class SessionRuntime:
         recording_fps: float | None = None,
     ) -> None:
         self.request = request
+        self._view = request.view
         self.settings = settings
         self._source_factory = source_factory
         self._estimator_factory = estimator_factory or (
@@ -114,6 +123,20 @@ class SessionRuntime:
             )
         )
         self._recording_fps = recording_fps or float(settings.camera_fps)
+        self._calibration = (
+            CalibrationEvaluator(
+                stable_frames=settings.calibration_stable_frames,
+                distance_min=settings.calibration_distance_min,
+                distance_max=settings.calibration_distance_max,
+                center_tolerance=settings.calibration_center_tolerance,
+                min_visibility=settings.min_visibility,
+            )
+            if request.calibration_required
+            else None
+        )
+        self._calibration_completed = self._calibration is None
+        self._calibration_state: CalibrationState | None = None
+        self._calibration_signature: tuple[str, str, bool] | None = None
 
         self._status = "preparing"
         self._status_lock = threading.RLock()
@@ -227,9 +250,18 @@ class SessionRuntime:
             return self._status
 
     @property
+    def view(self) -> str:
+        return self._view
+
+    @property
     def error(self) -> dict[str, str] | None:
         with self._status_lock:
             return None if self._error is None else dict(self._error)
+
+    @property
+    def calibration(self) -> CalibrationState | None:
+        with self._status_lock:
+            return self._calibration_state
 
     @property
     def artifacts(self) -> dict[str, str]:
@@ -336,7 +368,7 @@ class SessionRuntime:
         if self._core_reporter is not None:
             self._core_reporter.submit(
                 "paused",
-                dict(self._latest_metrics),
+                self._report_payload(),
                 int(float(self._latest_metrics.get("elapsed_s", 0)) * 1000),
             )
 
@@ -353,7 +385,7 @@ class SessionRuntime:
         if self._core_reporter is not None:
             self._core_reporter.submit(
                 "active",
-                dict(self._latest_metrics),
+                self._report_payload(),
                 int(float(self._latest_metrics.get("elapsed_s", 0)) * 1000),
             )
 
@@ -577,14 +609,102 @@ class SessionRuntime:
                     )
                 self._processed_at.append(now)
                 self._record_landmark(item, pose)
-                self._consume_state_events(item, pose)
                 fps = self._inference_fps()
+                if (
+                    self._calibration is not None
+                    and not self._calibration_completed
+                ):
+                    calibration = self._calibration.update(
+                        pose,
+                        item.frame.shape[1],
+                        item.frame.shape[0],
+                    )
+                    with self._status_lock:
+                        self._processed_count += 1
+                        self._latest_pose = pose
+                        self._calibration_state = calibration
+                        self._latest_metrics = {
+                            "exercise": self.request.exercise,
+                            "phase": Phase.UNKNOWN.value,
+                            "reps": 0,
+                            "confidence": round(pose.confidence, 6),
+                            "fps": round(fps, 3),
+                            "paused": False,
+                            "joint_angle": None,
+                            "elapsed_s": 0.0,
+                        }
+                    signature = (
+                        calibration.step.value,
+                        calibration.hint_code,
+                        calibration.completed,
+                    )
+                    if signature != self._calibration_signature:
+                        self._calibration_signature = signature
+                        self._emit(
+                            "calibration.state",
+                            calibration.to_payload(),
+                            item.t_ms,
+                        )
+                    if now - last_preview_at >= preview_interval:
+                        last_preview_at = now
+                        preview_frame = cv2.flip(item.frame, 1)
+                        preview_pose = mirror_pose_for_display(pose)
+                        self._publish_jpeg(
+                            draw_calibration_overlay(
+                                preview_frame,
+                                preview_pose,
+                                calibration,
+                            )
+                        )
+                    if now - last_metric_at >= 1.0 / self.settings.metric_hz:
+                        last_metric_at = now
+                        self._emit(
+                            "live.metrics",
+                            dict(self._latest_metrics),
+                            item.t_ms,
+                            persist=False,
+                        )
+                        if self._core_reporter is not None:
+                            self._core_reporter.submit(
+                                self.status,
+                                self._report_payload(),
+                                item.t_ms,
+                            )
+                    if calibration.completed:
+                        self._calibration_completed = True
+                        recommended = calibration.recommended_view
+                        if recommended in CALIBRATION_VIEWS:
+                            self._apply_calibrated_view(recommended, estimator)
+                        self._write_calibration_profile(calibration)
+                        with self._status_lock:
+                            self._status = "active"
+                            self._active_started_monotonic = now
+                            self._startup_timings["active_ms"] = round(
+                                (
+                                    now
+                                    - (
+                                        self._session_started_monotonic
+                                        or now
+                                    )
+                                )
+                                * 1000,
+                                3,
+                            )
+                        self._emit_state("active", "preparing")
+                        logger.info(
+                            "session %s calibration complete "
+                            "recommended_view=%s",
+                            self.request.session_id,
+                            calibration.recommended_view,
+                        )
+                    continue
+                self._consume_state_events(item, pose)
                 holding = (
                     self.request.exercise == "plank"
                     and pose.detected
                     and plank_posture_valid(
                         pose.landmarks,
-                        self.request.view,
+                        self._view,
                         item.frame.shape[1],
                         item.frame.shape[0],
                         self.settings.min_visibility,
@@ -730,7 +850,7 @@ class SessionRuntime:
                 self.request.exercise != "pushup"
                 or pushup_posture_valid(
                     pose.landmarks,
-                    self.request.view,
+                    self._view,
                     captured.frame.shape[1],
                     captured.frame.shape[0],
                     self.settings.min_visibility,
@@ -955,6 +1075,74 @@ class SessionRuntime:
         if self._events_writer is not None:
             self._events_writer.close()
 
+    def _apply_calibrated_view(
+        self,
+        view: str,
+        estimator: PoseProcessor | None = None,
+    ) -> None:
+        """Switch the running session to the calibrated camera view."""
+        if self._view == view:
+            return
+        self._view = view
+        if estimator is not None:
+            estimator.view = view
+        # The state machine and form rules are view-dependent and cheap to
+        # rebuild; recreate them so the calibrated view takes effect at once.
+        self._state_machine = StateMachine(
+            self.request.exercise,
+            view=view,
+            min_confidence=self.settings.min_visibility,
+        )
+        self._form_detector = FormFaultDetector(
+            self.request.exercise,
+            view,
+            min_visibility=self.settings.min_visibility,
+        )
+        logger.info(
+            "session %s switched to calibrated view=%s",
+            self.request.session_id,
+            view,
+        )
+
+    def _report_payload(self) -> dict[str, Any]:
+        payload = dict(self._latest_metrics)
+        payload["view"] = self._view
+        return payload
+
+    def _write_calibration_profile(
+        self,
+        calibration: CalibrationState,
+    ) -> None:
+        view = calibration.recommended_view
+        if view not in CALIBRATION_VIEWS:
+            # Never persist a profile that the next launch cannot apply:
+            # leaving no profile at all makes the next camera session
+            # calibrate again instead of silently doing nothing.
+            logger.warning(
+                "session %s finished calibration without a usable view (%s); "
+                "profile not written",
+                self.request.session_id,
+                view,
+            )
+            return
+        payload = {
+            "schema_version": CALIBRATION_SCHEMA_VERSION,
+            "calibrated_at": utc_now(),
+            "session_id": self.request.session_id,
+            "recommended_view": view,
+            "applied": False,
+            "metrics": dict(calibration.metrics),
+        }
+        path = self.settings.calibration_profile_path
+        try:
+            write_calibration_profile(path, payload)
+        except OSError as exc:
+            logger.warning(
+                "cannot write calibration profile %s: %s",
+                path,
+                exc,
+            )
+
     def _write_summary(self) -> None:
         if self._started_at is None:
             self._started_at = utc_now()
@@ -978,7 +1166,7 @@ class SessionRuntime:
             "schema_version": "vigorsync-live-session-v1",
             "session_id": self.request.session_id,
             "exercise": self.request.exercise,
-            "view": self.request.view,
+            "view": self._view,
             "started_at": self._started_at,
             "ended_at": ended_at,
             "reps": self._state_machine.reps,

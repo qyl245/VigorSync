@@ -87,6 +87,10 @@ class _HomePageState extends State<HomePage> {
         targetReps: _targetReps,
       );
       if (!mounted) return;
+      if (_view != started.view) {
+        setState(() => _view = started.view);
+        _scheduleConfigSync();
+      }
       await Navigator.of(context).push(
         MaterialPageRoute<void>(
           builder: (_) => LiveSessionPage(api: widget.api, initial: started),
@@ -226,7 +230,7 @@ class _HomePageState extends State<HomePage> {
                   ),
                   const SizedBox(height: 14),
                   DropdownButtonFormField<String>(
-                    key: ValueKey('view-$_exercise'),
+                    key: ValueKey('view-$_exercise-$_view'),
                     initialValue: _view,
                     decoration: const InputDecoration(labelText: '镜端机位'),
                     dropdownColor: palette.elevated,

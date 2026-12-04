@@ -126,6 +126,14 @@
           <p class="privacy-note">
             已配对手机可远程同步配置与控制；所有画面、姿态与指标仅在本机处理。
           </p>
+          <button
+            id="recalibrate-button"
+            class="secondary-button recalibrate-button"
+            type="button"
+          >
+            重新校准机位
+          </button>
+          <p id="recalibrate-status" class="recalibrate-status" role="status"></p>
         </form>
       </section>
 
@@ -133,6 +141,26 @@
         <img id="stream" class="camera-stream" alt="实时训练画面" />
         <div class="vignette" aria-hidden="true"></div>
         <div class="scan-grid" aria-hidden="true"></div>
+
+        <section id="calibration-panel" class="calibration-panel" hidden>
+          <div class="calibration-card">
+            <p class="eyebrow">CAMERA ALIGNMENT</p>
+            <h2>摄像头位置校准</h2>
+            <p id="calibration-hint" class="calibration-hint" role="status">
+              请站到镜子前，完整展示头部与脚部
+            </p>
+            <ol class="calibration-steps">
+              <li data-step="body"><span>01</span>完整入镜</li>
+              <li data-step="distance"><span>02</span>距离合适</li>
+              <li data-step="centering"><span>03</span>位于画面中心</li>
+              <li data-step="orientation"><span>04</span>识别训练机位</li>
+            </ol>
+            <div class="calibration-progress" aria-hidden="true">
+              <span id="calibration-progress-bar"></span>
+            </div>
+            <p id="calibration-view" class="calibration-view" hidden></p>
+          </div>
+        </section>
 
         <header class="training-header">
           <div class="live-identity">

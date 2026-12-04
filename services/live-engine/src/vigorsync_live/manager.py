@@ -58,6 +58,7 @@ class SessionManager:
         session_dir: str | None = None,
         source_kind: str = "camera",
         video_path: str | None = None,
+        calibration_required: bool = False,
     ) -> SessionRuntime:
         if exercise not in {"squat", "pushup", "plank"}:
             raise ValueError("exercise must be squat, pushup or plank")
@@ -91,6 +92,7 @@ class SessionManager:
                 session_dir=directory,
                 source_kind=source_kind,
                 video_path=video,
+                calibration_required=calibration_required,
             )
             runtime = SessionRuntime(request, self.settings)
             self._sessions[session_id] = runtime

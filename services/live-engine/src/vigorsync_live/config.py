@@ -77,6 +77,11 @@ class Settings:
     tts_min_confidence: float = 0.75
     tts_code_cooldown_ms: int = 5000
     tts_global_cooldown_ms: int = 3000
+    calibration_enabled: bool = True
+    calibration_stable_frames: int = 12
+    calibration_distance_min: float = 0.45
+    calibration_distance_max: float = 0.88
+    calibration_center_tolerance: float = 0.10
     camera_first_frame_timeout_s: float = 3.0
     camera_backend_fallback: bool = False
 
@@ -99,6 +104,27 @@ class Settings:
             ).split(",")
             if item.strip()
         )
+        calibration_distance_min = max(
+            0.1,
+            min(
+                0.95,
+                float(
+                    os.getenv("VIGORSYNC_CALIBRATION_DISTANCE_MIN", "0.45")
+                ),
+            ),
+        )
+        calibration_distance_max = max(
+            0.2,
+            min(
+                0.99,
+                float(
+                    os.getenv("VIGORSYNC_CALIBRATION_DISTANCE_MAX", "0.88")
+                ),
+            ),
+        )
+        if calibration_distance_min >= calibration_distance_max:
+            calibration_distance_min = 0.45
+            calibration_distance_max = 0.88
         return cls(
             project_root=project_root,
             session_root=session_root,
@@ -192,6 +218,31 @@ class Settings:
                 0,
                 _env_int("VIGORSYNC_TTS_GLOBAL_COOLDOWN_MS", 3000),
             ),
+            calibration_enabled=_env_bool(
+                "VIGORSYNC_CALIBRATION_ENABLED",
+                True,
+            ),
+            calibration_stable_frames=max(
+                1,
+                min(
+                    120,
+                    _env_int("VIGORSYNC_CALIBRATION_STABLE_FRAMES", 12),
+                ),
+            ),
+            calibration_distance_min=calibration_distance_min,
+            calibration_distance_max=calibration_distance_max,
+            calibration_center_tolerance=max(
+                0.02,
+                min(
+                    0.4,
+                    float(
+                        os.getenv(
+                            "VIGORSYNC_CALIBRATION_CENTER_TOLERANCE",
+                            "0.10",
+                        )
+                    ),
+                ),
+            ),
             camera_first_frame_timeout_s=max(
                 0.0,
                 min(
@@ -207,3 +258,7 @@ class Settings:
 
     def ensure_directories(self) -> None:
         self.session_root.mkdir(parents=True, exist_ok=True)
+
+    @property
+    def calibration_profile_path(self) -> Path:
+        return self.project_root / "webdata" / "calibration.json"
