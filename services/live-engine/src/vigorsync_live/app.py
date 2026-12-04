@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field
 from .config import Settings
 from .manager import SessionManager, SessionNotFoundError
 from .runtime import CameraBusyError, InvalidTransitionError, SessionRuntime
+from .storage import load_calibration_profile, utc_now, write_calibration_profile
 
 
 settings = Settings.from_env()
@@ -44,6 +45,7 @@ class SessionStartPayload(BaseModel):
     session_dir: str | None = None
     source_kind: Literal["camera", "video"] = "camera"
     video_path: str | None = None
+    calibration_required: bool | None = None
 
 
 class SpeechControlPayload(BaseModel):
@@ -75,7 +77,7 @@ def _session_payload(runtime: SessionRuntime) -> dict:
         "session_id": session_id,
         "status": runtime.status,
         "exercise": runtime.request.exercise,
-        "view": runtime.request.view,
+        "view": runtime.view,
         "target_reps": runtime.request.target_reps,
         "stream_url": f"http://127.0.0.1:{settings.port}/live/{session_id}/stream.mjpg",
         "ws_url": f"ws://127.0.0.1:{settings.port}/ws/live/{session_id}",
@@ -85,6 +87,14 @@ def _session_payload(runtime: SessionRuntime) -> dict:
         "speech": runtime.speech_status,
         "error": runtime.error,
     }
+
+
+def _needs_calibration(payload: SessionStartPayload) -> bool:
+    if payload.calibration_required is not None:
+        return payload.calibration_required
+    # Every camera session is calibrated; a stored profile is only a record
+    # of the previous run and must not skip calibration.
+    return settings.calibration_enabled and payload.source_kind == "camera"
 
 
 def _start_session(
@@ -99,6 +109,7 @@ def _start_session(
         session_dir=payload.session_dir,
         source_kind=payload.source_kind,
         video_path=payload.video_path,
+        calibration_required=_needs_calibration(payload),
     )
 
 
@@ -158,6 +169,57 @@ async def invalid_transition_handler(
 @app.get("/api/v1/health")
 def health() -> dict:
     return manager.health()
+
+
+@app.get("/dev/v1/calibration")
+def calibration_profile(request: Request) -> dict:
+    if not settings.enable_dev_api:
+        raise HTTPException(status_code=404, detail="development API disabled")
+    _require_loopback(request)
+    payload = load_calibration_profile(settings.calibration_profile_path)
+    if payload is None:
+        return {
+            "calibrated": False,
+            "recommended_view": None,
+            "applied": True,
+        }
+    return {
+        "calibrated": True,
+        "recommended_view": payload["recommended_view"],
+        "applied": bool(payload.get("applied", False)),
+        "calibrated_at": payload.get("calibrated_at"),
+    }
+
+
+@app.post("/dev/v1/calibration/apply")
+def mark_calibration_applied(request: Request) -> dict:
+    if not settings.enable_dev_api:
+        raise HTTPException(status_code=404, detail="development API disabled")
+    _require_loopback(request)
+    path = settings.calibration_profile_path
+    payload = load_calibration_profile(path)
+    if payload is None:
+        return {"applied": False}
+    payload["applied"] = True
+    payload["applied_at"] = utc_now()
+    try:
+        write_calibration_profile(path, payload)
+    except OSError:
+        return {"applied": False}
+    return {"applied": True}
+
+
+@app.post("/dev/v1/calibration/reset")
+def reset_calibration(request: Request) -> dict:
+    if not settings.enable_dev_api:
+        raise HTTPException(status_code=404, detail="development API disabled")
+    _require_loopback(request)
+    path = settings.calibration_profile_path
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        pass
+    return {"reset": True, "path": str(path)}
 
 
 @app.post(

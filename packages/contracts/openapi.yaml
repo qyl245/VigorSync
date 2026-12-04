@@ -2255,14 +2255,15 @@ paths:
       operationId: connectLiveEngineWebSocket
       summary: Loopback Live Engine WebSocket carrying high-rate events
       description: |
-        Emits live.metrics at 5-10 Hz plus rep.completed, form.alert and
-        session.state. Payloads are defined by live-event.schema.json.
+        Emits live.metrics at 5-10 Hz plus rep.completed, form.alert,
+        session.state and calibration.state. Payloads are defined by
+        live-event.schema.json.
       servers:
         - url: ws://127.0.0.1:8020
       security: []
       x-websocket: true
       x-loopback-only: true
-      x-message-types: [live.metrics, rep.completed, form.alert, session.state]
+      x-message-types: [live.metrics, rep.completed, form.alert, session.state, calibration.state]
       x-event-schema: ./live-event.schema.json
       parameters:
         - $ref: '#/components/parameters/SessionId'

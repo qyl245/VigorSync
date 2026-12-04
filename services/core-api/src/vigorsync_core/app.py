@@ -68,6 +68,17 @@ ViewName = Literal[
     "unknown",
 ]
 
+VIEW_VALUES = frozenset(
+    {
+        "front",
+        "rear",
+        "oblique_left",
+        "oblique_right",
+        "side_left",
+        "side_right",
+    }
+)
+
 
 class TodoCreateBody(BaseModel):
     title: str = Field(min_length=1, max_length=200)
@@ -1550,10 +1561,26 @@ def create_app(
                     "previous_status": record["status"],
                 },
             )
+        metrics_payload = dict(payload.payload)
+        reported_view = metrics_payload.pop("view", None)
+        if (
+            isinstance(reported_view, str)
+            and reported_view in VIEW_VALUES
+            and record["view"] != reported_view
+        ):
+            database.update_session(session_id, view=reported_view)
+            latest_config["view"] = reported_view
+            config_message = {
+                "type": "session.config",
+                "version": "v1",
+                "payload": dict(latest_config),
+            }
+            await hub.publish("client", config_message)
+            await hub.publish("mirror", config_message)
         event = database.append_event(
             session_id,
             "live.metrics",
-            payload.payload,
+            metrics_payload,
             t_ms=payload.t_ms,
         )
         await hub.publish("client", event)

@@ -9,6 +9,7 @@ import cv2
 import numpy as np
 
 from .angle import Landmark
+from .calibration import CalibrationState
 from .form_rules import JOINT_IDS
 from .pose import PoseFrame
 from .state_machine import Phase
@@ -185,4 +186,60 @@ def draw_overlay(
             cv2.LINE_AA,
         )
         output = cv2.addWeighted(overlay, 0.88, output, 0.12, 0)
+    return output
+
+
+def draw_calibration_overlay(
+    frame: np.ndarray,
+    pose: PoseFrame,
+    calibration: CalibrationState,
+) -> np.ndarray:
+    """Draw alignment guides on an already mirrored preview frame.
+
+    Text stays out of the frame because OpenCV cannot render Chinese with
+    ``putText``; the mirror page renders the guidance as HTML instead.
+    """
+    output = frame.copy()
+    height, width = output.shape[:2]
+    accent = (
+        (120, 235, 140) if calibration.completed else (67, 255, 217)
+    )
+    margin_x = int(width * 0.06)
+    margin_y = int(height * 0.04)
+    cv2.rectangle(
+        output,
+        (margin_x, margin_y),
+        (width - margin_x, height - margin_y),
+        accent,
+        2,
+        cv2.LINE_AA,
+    )
+    dash = max(12, height // 24)
+    for y in range(0, height, dash):
+        cv2.line(
+            output,
+            (width // 2, y),
+            (width // 2, min(y + dash // 2, height)),
+            accent,
+            1,
+            cv2.LINE_AA,
+        )
+
+    if not pose.detected:
+        return output
+    visible = [point for point in pose.landmarks if point.visibility >= 0.4]
+    if not visible:
+        return output
+    left = int(max(0.0, min(point.x for point in visible)) * width)
+    right = int(min(1.0, max(point.x for point in visible)) * width)
+    top = int(max(0.0, min(point.y for point in visible)) * height)
+    bottom = int(min(1.0, max(point.y for point in visible)) * height)
+    cv2.rectangle(
+        output,
+        (left, top),
+        (right, bottom),
+        accent,
+        1,
+        cv2.LINE_AA,
+    )
     return output

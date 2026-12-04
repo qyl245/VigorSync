@@ -22,6 +22,7 @@ from vigorsync_core.app import create_app
 from vigorsync_core.config import Settings
 from vigorsync_core.discovery import build_discovery_response
 from vigorsync_core.db import Database
+from vigorsync_core.live_client import LiveEngineError
 
 
 class FakeLive:
@@ -580,6 +581,65 @@ class CoreApiTests(unittest.TestCase):
             1,
             len([call for call in self.live.calls if call[0] == "start"]),
         )
+
+    def test_start_session_keeps_requested_view(self) -> None:
+        started = self.client.post(
+            "/api/v1/sessions/start",
+            headers={
+                "Authorization": f"Bearer {self.token}",
+                "Idempotency-Key": "calibration-off-1",
+            },
+            json={"exercise": "squat", "view": "rear", "target_reps": 5},
+        )
+        self.assertEqual(200, started.status_code, started.text)
+        self.assertEqual("rear", started.json()["view"])
+        self.assertFalse(
+            any(call[0].startswith("calibration") for call in self.live.calls)
+        )
+
+    def test_live_state_view_updates_session(self) -> None:
+        session = self.create_session()
+        session_id = session["session_id"]
+        started = self.client.post(
+            f"/api/v1/sessions/{session_id}/start",
+            headers={
+                "Authorization": f"Bearer {self.token}",
+                "Idempotency-Key": "view-sync-1",
+            },
+        )
+        self.assertEqual(200, started.status_code, started.text)
+        self.assertEqual("front", started.json()["view"])
+
+        state = self.client.post(
+            f"/api/v1/internal/sessions/{session_id}/state",
+            json={
+                "status": "active",
+                "t_ms": 100,
+                "payload": {
+                    "exercise": "squat",
+                    "view": "side_left",
+                    "phase": "up",
+                    "reps": 0,
+                    "confidence": 0.9,
+                    "fps": 18.0,
+                    "paused": False,
+                },
+            },
+        )
+        self.assertEqual(200, state.status_code, state.text)
+        fetched = self.client.get(
+            f"/api/v1/sessions/{session_id}",
+            headers={"Authorization": f"Bearer {self.token}"},
+        )
+        self.assertEqual("side_left", fetched.json()["view"])
+        events = self.client.get(
+            f"/api/v1/sessions/{session_id}/events",
+            headers={"Authorization": f"Bearer {self.token}"},
+        ).json()["items"]
+        metrics = [
+            item for item in events if item["type"] == "live.metrics"
+        ][-1]
+        self.assertNotIn("view", metrics["payload"])
 
     def test_dev_cancel_is_available_while_preparing(self) -> None:
         started = self.client.post(
