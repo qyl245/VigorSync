@@ -22,7 +22,7 @@ logger = logging.getLogger("uvicorn.error")
 
 
 def _speech_script_path() -> Path:
-    configured_root = os.getenv("VIGORYSYNC_RESOURCE_ROOT", "").strip()
+    configured_root = os.getenv("VIGORSYNC_RESOURCE_ROOT", "").strip()
     if configured_root:
         root = Path(configured_root).expanduser().resolve()
     elif getattr(sys, "frozen", False):

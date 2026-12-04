@@ -27,8 +27,8 @@ $mirrorUrl = "http://127.0.0.1:8080"
 $liveHealth = "http://127.0.0.1:8020/api/v1/health"
 $coreHealth = "http://127.0.0.1:8011/api/v1/health"
 $offlineHealth = "http://127.0.0.1:8030/api/v1/health"
-$offlineToken = if ($env:VIGORYSYNC_OFFLINE_INTERNAL_TOKEN) {
-    $env:VIGORYSYNC_OFFLINE_INTERNAL_TOKEN
+$offlineToken = if ($env:VIGORSYNC_OFFLINE_INTERNAL_TOKEN) {
+    $env:VIGORSYNC_OFFLINE_INTERNAL_TOKEN
 }
 else {
     "vigorsync-offline-dev"
@@ -220,13 +220,13 @@ try {
             throw "Port 8030 is occupied but the Offline Worker health check failed."
         }
         $oldPythonPath = $env:PYTHONPATH
-        $oldSessionRoot = $env:VIGORYSYNC_SESSION_ROOT
+        $oldSessionRoot = $env:VIGORSYNC_SESSION_ROOT
         $oldOfflineRoot = $env:VLS_WEBDATA_ROOT
-        $oldOfflineToken = $env:VIGORYSYNC_OFFLINE_INTERNAL_TOKEN
+        $oldOfflineToken = $env:VIGORSYNC_OFFLINE_INTERNAL_TOKEN
         $env:PYTHONPATH = Join-Path $projectRoot "services\offline-worker\src"
-        $env:VIGORYSYNC_SESSION_ROOT = Join-Path $projectRoot "webdata\sessions"
+        $env:VIGORSYNC_SESSION_ROOT = Join-Path $projectRoot "webdata\sessions"
         $env:VLS_WEBDATA_ROOT = Join-Path $projectRoot "webdata\offline"
-        $env:VIGORYSYNC_OFFLINE_INTERNAL_TOKEN = $offlineToken
+        $env:VIGORSYNC_OFFLINE_INTERNAL_TOKEN = $offlineToken
         try {
             $startedOffline = Start-Process `
                 -FilePath $python `
@@ -239,9 +239,9 @@ try {
         }
         finally {
             $env:PYTHONPATH = $oldPythonPath
-            $env:VIGORYSYNC_SESSION_ROOT = $oldSessionRoot
+            $env:VIGORSYNC_SESSION_ROOT = $oldSessionRoot
             $env:VLS_WEBDATA_ROOT = $oldOfflineRoot
-            $env:VIGORYSYNC_OFFLINE_INTERNAL_TOKEN = $oldOfflineToken
+            $env:VIGORSYNC_OFFLINE_INTERNAL_TOKEN = $oldOfflineToken
         }
         $state.offlinePid = $startedOffline.Id
         if (-not (Wait-Until -Condition { Test-HttpOk -Url $offlineHealth })) {
@@ -255,15 +255,15 @@ try {
             throw "Port 8011 is occupied but the VigorSync Core API health check failed."
         }
         $oldPythonPath = $env:PYTHONPATH
-        $oldOfflineUrl = $env:VIGORYSYNC_OFFLINE_URL
-        $oldOfflineToken = $env:VIGORYSYNC_OFFLINE_INTERNAL_TOKEN
-        $oldOfflineRoot = $env:VIGORYSYNC_OFFLINE_DATA_ROOT
-        $oldOfflineAnalysisEnabled = $env:VIGORYSYNC_OFFLINE_ANALYSIS_ENABLED
+        $oldOfflineUrl = $env:VIGORSYNC_OFFLINE_URL
+        $oldOfflineToken = $env:VIGORSYNC_OFFLINE_INTERNAL_TOKEN
+        $oldOfflineRoot = $env:VIGORSYNC_OFFLINE_DATA_ROOT
+        $oldOfflineAnalysisEnabled = $env:VIGORSYNC_OFFLINE_ANALYSIS_ENABLED
         $env:PYTHONPATH = Join-Path $projectRoot "services\core-api\src"
-        $env:VIGORYSYNC_OFFLINE_URL = "http://127.0.0.1:8030"
-        $env:VIGORYSYNC_OFFLINE_INTERNAL_TOKEN = $offlineToken
-        $env:VIGORYSYNC_OFFLINE_DATA_ROOT = Join-Path $projectRoot "webdata\offline"
-        $env:VIGORYSYNC_OFFLINE_ANALYSIS_ENABLED = if ($DisableOfflineAnalysis) { "0" } else { "1" }
+        $env:VIGORSYNC_OFFLINE_URL = "http://127.0.0.1:8030"
+        $env:VIGORSYNC_OFFLINE_INTERNAL_TOKEN = $offlineToken
+        $env:VIGORSYNC_OFFLINE_DATA_ROOT = Join-Path $projectRoot "webdata\offline"
+        $env:VIGORSYNC_OFFLINE_ANALYSIS_ENABLED = if ($DisableOfflineAnalysis) { "0" } else { "1" }
         try {
             $startedCore = Start-Process `
                 -FilePath $python `
@@ -276,10 +276,10 @@ try {
         }
         finally {
             $env:PYTHONPATH = $oldPythonPath
-            $env:VIGORYSYNC_OFFLINE_URL = $oldOfflineUrl
-            $env:VIGORYSYNC_OFFLINE_INTERNAL_TOKEN = $oldOfflineToken
-            $env:VIGORYSYNC_OFFLINE_DATA_ROOT = $oldOfflineRoot
-            $env:VIGORYSYNC_OFFLINE_ANALYSIS_ENABLED = $oldOfflineAnalysisEnabled
+            $env:VIGORSYNC_OFFLINE_URL = $oldOfflineUrl
+            $env:VIGORSYNC_OFFLINE_INTERNAL_TOKEN = $oldOfflineToken
+            $env:VIGORSYNC_OFFLINE_DATA_ROOT = $oldOfflineRoot
+            $env:VIGORSYNC_OFFLINE_ANALYSIS_ENABLED = $oldOfflineAnalysisEnabled
         }
         $state.corePid = $startedCore.Id
         if (-not (Wait-Until -Condition { Test-HttpOk -Url $coreHealth })) {

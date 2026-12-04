@@ -27,15 +27,15 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-CORE_URL = os.getenv("VIGORYSYNC_CORE_URL", "http://127.0.0.1:8011").rstrip("/")
+CORE_URL = os.getenv("VIGORSYNC_CORE_URL", "http://127.0.0.1:8011").rstrip("/")
 DB_PATH = Path(
-    os.getenv("VIGORYSYNC_CORE_DB", ROOT / "webdata" / "core" / "core.db")
+    os.getenv("VIGORSYNC_CORE_DB", ROOT / "webdata" / "core" / "core.db")
 )
 SESSION_ROOT = Path(
-    os.getenv("VIGORYSYNC_SESSION_ROOT", ROOT / "webdata" / "sessions")
+    os.getenv("VIGORSYNC_SESSION_ROOT", ROOT / "webdata" / "sessions")
 )
-PAIRING_CODE = os.getenv("VIGORYSYNC_PAIRING_CODE", "482913")
-INTERNAL_TOKEN = os.getenv("VIGORYSYNC_LIVE_INTERNAL_TOKEN", "")
+PAIRING_CODE = os.getenv("VIGORSYNC_PAIRING_CODE", "482913")
+INTERNAL_TOKEN = os.getenv("VIGORSYNC_LIVE_INTERNAL_TOKEN", "")
 
 results: list[tuple[str, bool, str]] = []
 created_sessions: list[str] = []

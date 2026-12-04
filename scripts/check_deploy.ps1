@@ -301,8 +301,8 @@ if ($WebData) {
     }
     $webdata = (Resolve-Path -LiteralPath $WebData).Path
 }
-elseif ($env:VIGORYSYNC_WEBDATA_ROOT) {
-    $webdata = $env:VIGORYSYNC_WEBDATA_ROOT
+elseif (Get-Setting 'VIGORSYNC_WEBDATA_ROOT') {
+    $webdata = Get-Setting 'VIGORSYNC_WEBDATA_ROOT'
 }
 elseif ($isInstalled) {
     $webdata = Join-Path (Join-Path $env:LOCALAPPDATA 'VigorSync') 'webdata'
@@ -312,8 +312,8 @@ else {
 }
 
 $envCandidates = New-Object System.Collections.ArrayList
-if ($env:VIGORYSYNC_ENV_FILE) {
-    [void]$envCandidates.Add($env:VIGORYSYNC_ENV_FILE)
+if ($env:VIGORSYNC_ENV_FILE) {
+    [void]$envCandidates.Add($env:VIGORSYNC_ENV_FILE)
 }
 [void]$envCandidates.Add((Join-Path $appRoot 'config\machine.env'))
 $dataBase = Split-Path -Parent $webdata
@@ -329,11 +329,11 @@ foreach ($candidate in $envCandidates) {
     }
 }
 
-$livePort = [int](Get-Setting 'VIGORYSYNC_LIVE_PORT' '8020')
-$corePort = [int](Get-Setting 'VIGORYSYNC_CORE_PORT' '8011')
-$offlinePort = [int](Get-Setting 'VIGORYSYNC_OFFLINE_PORT' '8030')
+$livePort = [int](Get-Setting 'VIGORSYNC_LIVE_PORT' '8020')
+$corePort = [int](Get-Setting 'VIGORSYNC_CORE_PORT' '8011')
+$offlinePort = [int](Get-Setting 'VIGORSYNC_OFFLINE_PORT' '8030')
 $mirrorPort = 8080
-$discoveryPort = [int](Get-Setting 'VIGORYSYNC_DISCOVERY_PORT' '8765')
+$discoveryPort = [int](Get-Setting 'VIGORSYNC_DISCOVERY_PORT' '8765')
 
 $serviceUp = @{
     live    = Test-TcpPort -Port $livePort
@@ -557,7 +557,7 @@ else {
     }
 }
 
-$coreDbSetting = Get-Setting 'VIGORYSYNC_CORE_DB' ''
+$coreDbSetting = Get-Setting 'VIGORSYNC_CORE_DB'
 if ($coreDbSetting) {
     $coreDb = $coreDbSetting
 }
@@ -611,7 +611,7 @@ else {
     }
 }
 
-$offlineData = Get-Setting 'VIGORYSYNC_OFFLINE_DATA_ROOT' (Join-Path $webdata 'offline')
+$offlineData = Get-Setting 'VIGORSYNC_OFFLINE_DATA_ROOT' (Join-Path $webdata 'offline')
 $offlineDb = Join-Path $offlineData 'app.db'
 if (Test-Path -LiteralPath $offlineDb) {
     if (Test-SqliteHeader -Path $offlineDb) {
@@ -657,7 +657,7 @@ else {
         -Message ('无法读取磁盘信息：{0}' -f $webdata)
 }
 
-$sessionsDir = Get-Setting 'VIGORYSYNC_SESSION_ROOT' (Join-Path $webdata 'sessions')
+$sessionsDir = Get-Setting 'VIGORSYNC_SESSION_ROOT' (Join-Path $webdata 'sessions')
 try {
     if (-not (Test-Path -LiteralPath $sessionsDir)) {
         New-Item -ItemType Directory -Path $sessionsDir -Force | Out-Null
@@ -725,7 +725,7 @@ else {
     if (-not $allInterfaces) {
         Add-Result -Id 'mobile.link' -Group '手机连接' -Name '连接条件' -Status 'WARN' `
             -Message ('Core 仅监听回环地址（{0}），手机无法连接' -f $listen.LocalAddress) `
-            -Hint '设置 VIGORYSYNC_CORE_HOST=0.0.0.0'
+            -Hint '设置 VIGORSYNC_CORE_HOST=0.0.0.0'
     }
     elseif ($firewallMissing.Count -gt 0) {
         Add-Result -Id 'mobile.link' -Group '手机连接' -Name '连接条件' -Status 'WARN' `
@@ -744,7 +744,7 @@ else {
 
 # ---------------------------------------------------------------- 音频
 
-$ttsRaw = (Get-Setting 'VIGORYSYNC_TTS_ENABLED' '1').ToLower()
+$ttsRaw = (Get-Setting 'VIGORSYNC_TTS_ENABLED' '1').ToLower()
 if (@('0', 'false', 'no', 'off') -contains $ttsRaw) {
     Add-Result -Id 'audio.tts' -Group '音频' -Name 'TTS 语音' -Status 'SKIP' `
         -Message 'TTS 已在配置中关闭'
@@ -766,7 +766,7 @@ else {
                 -Hint '在 设置 > 时间和语言 > 语音 中安装中文语音包'
         }
         else {
-            $configuredVoice = Get-Setting 'VIGORYSYNC_TTS_VOICE' ''
+            $configuredVoice = Get-Setting 'VIGORSYNC_TTS_VOICE' ''
             if ($configuredVoice -and -not ($voiceNames -match [regex]::Escape($configuredVoice))) {
                 Add-Result -Id 'audio.tts' -Group '音频' -Name 'TTS 语音' -Status 'WARN' `
                     -Message ('配置的语音未安装：{0}' -f $configuredVoice) `

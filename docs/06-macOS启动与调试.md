@@ -23,7 +23,7 @@ chmod +x scripts/*.command
 
 ## 前置条件
 
-- Python 3.12：项目内 `.venv`、conda 环境 `VigorSync`，或用 `VIGORYSYNC_PYTHON` 指定解释器
+- Python 3.12：项目内 `.venv`、conda 环境 `VigorSync`，或用 `VIGORSYNC_PYTHON` 指定解释器
 - Chrome / Edge / Chromium / Brave 任一，用于 Kiosk 全屏打开镜端；找不到时退回系统默认浏览器
 - 可选：Android SDK（`ANDROID_SDK_ROOT` 或 `~/Library/Android/sdk`），仅启动 AVD 时需要
 
@@ -60,10 +60,10 @@ chmod +x scripts/*.command
 
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
-| `VIGORYSYNC_PYTHON` | 自动探测 | 指定 Python 解释器，优先级最高 |
-| `VIGORYSYNC_CAMERA_INDEX` | `0` | 首选摄像头索引（Mac 内置摄像头）；打不开时 Live Engine 仍在 0–4 范围内回退 |
-| `VIGORYSYNC_NO_PAUSE` | 未设置 | 设为 `1` 时不等待按键，供脚本间调用 |
-| `VIGORYSYNC_AVD` | 未设置 | `start_avd.command` 默认使用的 AVD 名称 |
+| `VIGORSYNC_PYTHON` | 自动探测 | 指定 Python 解释器，优先级最高 |
+| `VIGORSYNC_CAMERA_INDEX` | `0` | 首选摄像头索引（Mac 内置摄像头）；打不开时 Live Engine 仍在 0–4 范围内回退 |
+| `VIGORSYNC_NO_PAUSE` | 未设置 | 设为 `1` 时不等待按键，供脚本间调用 |
+| `VIGORSYNC_AVD` | 未设置 | `start_avd.command` 默认使用的 AVD 名称 |
 
 ## 状态与日志
 

@@ -57,17 +57,17 @@ CORE_HOST = os.getenv("VIGORSYNC_CORE_HOST", "0.0.0.0")
 
 os.environ.setdefault("VIGORSYNC_PROJECT_ROOT", str(DATA_ROOT))
 os.environ.setdefault("VIGORSYNC_RESOURCE_ROOT", str(SOURCE_ROOT))
-os.environ.setdefault("VIGORYSYNC_VLS_ROOT", str(VENDOR_VLS_ROOT))
+os.environ.setdefault("VIGORSYNC_VLS_ROOT", str(VENDOR_VLS_ROOT))
 os.environ.setdefault("VIGORSYNC_SESSION_ROOT", str(SESSION_ROOT))
 os.environ.setdefault("VIGORSYNC_LIVE_HOST", "127.0.0.1")
 os.environ.setdefault("VIGORSYNC_LIVE_PORT", "8020")
 os.environ.setdefault("VIGORSYNC_CORE_URL", CORE_URL)
-os.environ.setdefault("VIGORYSYNC_OFFLINE_URL", OFFLINE_URL)
+os.environ.setdefault("VIGORSYNC_OFFLINE_URL", OFFLINE_URL)
 os.environ.setdefault(
-    "VIGORYSYNC_OFFLINE_INTERNAL_TOKEN",
+    "VIGORSYNC_OFFLINE_INTERNAL_TOKEN",
     "vigorsync-offline-dev",
 )
-os.environ.setdefault("VIGORYSYNC_OFFLINE_DATA_ROOT", str(OFFLINE_DATA_ROOT))
+os.environ.setdefault("VIGORSYNC_OFFLINE_DATA_ROOT", str(OFFLINE_DATA_ROOT))
 os.environ.setdefault("VLS_WEBDATA_ROOT", str(OFFLINE_DATA_ROOT))
 if IS_FROZEN:
     os.environ.setdefault("VLS_PYTHON_SCRIPT_FLAG", "1")

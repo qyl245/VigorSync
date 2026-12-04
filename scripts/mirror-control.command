@@ -423,9 +423,9 @@ if [[ "$DISABLE_OFFLINE_ANALYSIS" -eq 0 ]] && ! http_ok "$OFFLINE_HEALTH"; then
         cd "$PROJECT_ROOT" || exit 1
         exec nohup env \
             PYTHONPATH="$PROJECT_ROOT/services/offline-worker/src" \
-            VIGORYSYNC_SESSION_ROOT="$PROJECT_ROOT/webdata/sessions" \
+            VIGORSYNC_SESSION_ROOT="$PROJECT_ROOT/webdata/sessions" \
             VLS_WEBDATA_ROOT="$PROJECT_ROOT/webdata/offline" \
-            VIGORYSYNC_OFFLINE_INTERNAL_TOKEN="$OFFLINE_TOKEN" \
+            VIGORSYNC_OFFLINE_INTERNAL_TOKEN="$OFFLINE_TOKEN" \
             "$PYTHON" -m vigorsync_offline
     ) >"$OFFLINE_LOG" 2>"$OFFLINE_ERR" </dev/null &
     offline_pid=$!
@@ -445,10 +445,10 @@ if ! http_ok "$CORE_HEALTH"; then
         cd "$PROJECT_ROOT" || exit 1
         exec nohup env \
             PYTHONPATH="$PROJECT_ROOT/services/core-api/src" \
-            VIGORYSYNC_OFFLINE_URL="http://127.0.0.1:8030" \
-            VIGORYSYNC_OFFLINE_INTERNAL_TOKEN="$OFFLINE_TOKEN" \
-            VIGORYSYNC_OFFLINE_DATA_ROOT="$PROJECT_ROOT/webdata/offline" \
-            VIGORYSYNC_OFFLINE_ANALYSIS_ENABLED="$analysis_flag" \
+            VIGORSYNC_OFFLINE_URL="http://127.0.0.1:8030" \
+            VIGORSYNC_OFFLINE_INTERNAL_TOKEN="$OFFLINE_TOKEN" \
+            VIGORSYNC_OFFLINE_DATA_ROOT="$PROJECT_ROOT/webdata/offline" \
+            VIGORSYNC_OFFLINE_ANALYSIS_ENABLED="$analysis_flag" \
             "$PYTHON" -m vigorsync_core
     ) >"$CORE_LOG" 2>"$CORE_ERR" </dev/null &
     core_pid=$!

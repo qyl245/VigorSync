@@ -67,11 +67,11 @@ class OfflineWorkerAdapterTests(unittest.TestCase):
         default = self.root / "default"
         with patch.dict(
             adapter.os.environ,
-            {"VIGORYSYNC_TEST_ROOT": "   "},
+            {"VIGORSYNC_TEST_ROOT": "   "},
             clear=False,
         ):
             resolved = adapter._environment_path(
-                "VIGORYSYNC_TEST_ROOT",
+                "VIGORSYNC_TEST_ROOT",
                 default,
             )
         self.assertEqual(default.resolve(), resolved)
@@ -80,11 +80,11 @@ class OfflineWorkerAdapterTests(unittest.TestCase):
         configured = self.root / "configured"
         with patch.dict(
             adapter.os.environ,
-            {"VIGORYSYNC_TEST_ROOT": str(configured)},
+            {"VIGORSYNC_TEST_ROOT": str(configured)},
             clear=False,
         ):
             resolved = adapter._environment_path(
-                "VIGORYSYNC_TEST_ROOT",
+                "VIGORSYNC_TEST_ROOT",
                 self.root / "default",
             )
         self.assertEqual(configured.resolve(), resolved)

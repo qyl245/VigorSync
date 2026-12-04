@@ -44,15 +44,15 @@ else:
     RESOURCE_DEFAULT = PROJECT_DEFAULT
 
 PROJECT_ROOT = _environment_path(
-    "VIGORYSYNC_PROJECT_ROOT",
+    "VIGORSYNC_PROJECT_ROOT",
     PROJECT_DEFAULT,
 )
 RESOURCE_ROOT = _environment_path(
-    "VIGORYSYNC_RESOURCE_ROOT",
+    "VIGORSYNC_RESOURCE_ROOT",
     RESOURCE_DEFAULT,
 )
 VLS_ROOT = _environment_path(
-    "VIGORYSYNC_VLS_ROOT",
+    "VIGORSYNC_VLS_ROOT",
     SERVICE_ROOT / "vendor" / "vls",
 )
 VLS_BACKEND = VLS_ROOT / "web" / "backend"
@@ -89,12 +89,12 @@ _ARTIFACT_ROUTE = re.compile(
     r"(?:result|feedback-report)$"
 )
 _OFFLINE_TOKEN = os.getenv(
-    "VIGORYSYNC_OFFLINE_INTERNAL_TOKEN",
+    "VIGORSYNC_OFFLINE_INTERNAL_TOKEN",
     "vigorsync-offline-dev",
 )
 _SESSION_ROOT = Path(
     os.getenv(
-        "VIGORYSYNC_SESSION_ROOT",
+        "VIGORSYNC_SESSION_ROOT",
         str(PROJECT_ROOT / "webdata" / "sessions"),
     )
 ).resolve()
@@ -460,6 +460,6 @@ def run() -> None:
     uvicorn.run(
         app,
         host="127.0.0.1",
-        port=int(os.getenv("VIGORYSYNC_OFFLINE_PORT", "8030")),
+        port=int(os.getenv("VIGORSYNC_OFFLINE_PORT", "8030")),
         log_level="info",
     )

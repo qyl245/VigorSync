@@ -282,7 +282,7 @@ py -3.12 -m venv .venv
 ### 6.3 配置本机参数
 
 启动器会读取 `config\machine.env`，并保留已有进程或系统环境变量的优先级；也可通过
-`VIGORYSYNC_ENV_FILE` 指定其他配置文件，避免手工修改系统全局环境。
+`VIGORSYNC_ENV_FILE` 指定其他配置文件，避免手工修改系统全局环境。
 
 建议配置：
 
@@ -309,15 +309,16 @@ VIGORSYNC_WEATHER_LATITUDE=22.5431
 VIGORSYNC_WEATHER_LONGITUDE=114.0579
 ```
 
-当前代码同时存在 `VIGORSYNC_*` 与 `VIGORYSYNC_*` 两种拼写。现场配置必须按当前版本已实现的变量名填写；后续应统一命名并保留一个版本周期的兼容读取。
+所有环境变量统一使用 `VIGORSYNC_*` 前缀。现场配置、启动脚本和 `machine.env`
+必须保持同一拼写；测试会阻止带额外 `Y` 的错误前缀重新进入代码库。
 
-`VIGORYSYNC_CAMERA_INDEX` 是首选索引而不是唯一索引：该索引打不开时，Live Engine 会在 `0–4` 范围内回退到第一个能打开的摄像头，详见 §7.1。
+`VIGORSYNC_CAMERA_INDEX` 是首选索引而不是唯一索引：该索引打不开时，Live Engine 会在 `0–4` 范围内回退到第一个能打开的摄像头，详见 §7.1。
 
 正式迁移时还必须替换默认开发密钥：
 
-- `VIGORYSYNC_OFFLINE_INTERNAL_TOKEN`
-- `VIGORYSYNC_MIRROR_TOKEN`
-- `VIGORYSYNC_PAIRING_CODE`
+- `VIGORSYNC_OFFLINE_INTERNAL_TOKEN`
+- `VIGORSYNC_MIRROR_TOKEN`
+- `VIGORSYNC_PAIRING_CODE`
 
 密钥只保存在目标机本机配置中，不提交 Git，不写入日志。
 
@@ -329,9 +330,9 @@ VIGORSYNC_WEATHER_LONGITUDE=114.0579
 
 为兼容这种漂移，Live Engine 打开摄像头时按“首选索引 → `0–4` 中其余索引”的顺序尝试，使用第一个能成功打开的摄像头；实际使用的索引记录在 `active_index`，发生回退时输出 warning 日志（如 `camera index 1 unavailable; falling back to index 0`）。
 
-回退范围固定为 `0–4`，不会无限扫描。后端按 `VIGORYSYNC_CAMERA_BACKEND` 执行：`auto` 时按 DirectShow → MSMF → OpenCV 默认顺序尝试；显式指定 `dshow`/`msmf` 时默认只用该后端，设置 `VIGORYSYNC_CAMERA_BACKEND_FALLBACK=1` 才允许回退到另一后端。
+回退范围固定为 `0–4`，不会无限扫描。后端按 `VIGORSYNC_CAMERA_BACKEND` 执行：`auto` 时按 DirectShow → MSMF → OpenCV 默认顺序尝试；显式指定 `dshow`/`msmf` 时默认只用该后端，设置 `VIGORSYNC_CAMERA_BACKEND_FALLBACK=1` 才允许回退到另一后端。
 
-每次打开会用 `VIGORYSYNC_CAMERA_FIRST_FRAME_TIMEOUT_S`（默认 `3` 秒，设 `0` 关闭首帧探测）等待第一帧；超时不出帧即换下一个后端，避免 DirectShow 驱动兼容问题导致黑屏。设备实际分辨率与 FPS 会在打开后读回，并与请求值比对，写入日志和会话快照的 `camera` 字段，验收时可直接查看。
+每次打开会用 `VIGORSYNC_CAMERA_FIRST_FRAME_TIMEOUT_S`（默认 `3` 秒，设 `0` 关闭首帧探测）等待第一帧；超时不出帧即换下一个后端，避免 DirectShow 驱动兼容问题导致黑屏。设备实际分辨率与 FPS 会在打开后读回，并与请求值比对，写入日志和会话快照的 `camera` 字段，验收时可直接查看。
 
 回退只保证“能打开画面”，不保证“选对设备”，现场仍必须显式完成一次摄像头探测并记录索引，不能假设索引仍为 `1`。
 

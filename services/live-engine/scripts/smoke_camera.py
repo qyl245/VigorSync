@@ -21,12 +21,12 @@ def main() -> int:
     parser.add_argument(
         "--backend",
         choices=["auto", "dshow", "msmf"],
-        help="覆盖 VIGORYSYNC_CAMERA_BACKEND",
+        help="覆盖 VIGORSYNC_CAMERA_BACKEND",
     )
     parser.add_argument(
         "--first-frame-timeout",
         type=float,
-        help="覆盖 VIGORYSYNC_CAMERA_FIRST_FRAME_TIMEOUT_S，0 表示关闭首帧探测",
+        help="覆盖 VIGORSYNC_CAMERA_FIRST_FRAME_TIMEOUT_S，0 表示关闭首帧探测",
     )
     args = parser.parse_args()
 
