@@ -15,7 +15,11 @@ from typing import Any, Callable, Protocol
 import cv2
 import numpy as np
 
-from .angle import AngleObservation, pushup_posture_valid
+from .angle import (
+    AngleObservation,
+    plank_posture_valid,
+    pushup_posture_valid,
+)
 from .calibration import CalibrationEvaluator, CalibrationState
 from .capture import FrameSource
 from .config import Settings
@@ -151,6 +155,8 @@ class SessionRuntime:
         self._ended_at: str | None = None
         self._active_started_monotonic: float | None = None
         self._active_elapsed_s = 0.0
+        self._hold_started_monotonic: float | None = None
+        self._hold_elapsed_s = 0.0
         self._capture_count = 0
         self._processed_count = 0
         self._dropped_count = 0
@@ -159,6 +165,7 @@ class SessionRuntime:
         self._pose_confidence_sum = 0.0
         self._pose_confidence_count = 0
         self._startup_timings: dict[str, float] = {}
+        self._camera_info: dict[str, Any] | None = None
 
         self._state_machine = StateMachine(
             request.exercise,
@@ -284,6 +291,11 @@ class SessionRuntime:
             return dict(self._startup_timings)
 
     @property
+    def camera_info(self) -> dict[str, Any] | None:
+        with self._status_lock:
+            return dict(self._camera_info) if self._camera_info else None
+
+    @property
     def speech_status(self) -> dict[str, Any]:
         return self._speech.status()
 
@@ -342,6 +354,7 @@ class SessionRuntime:
             if self._active_started_monotonic is not None:
                 self._active_elapsed_s += now - self._active_started_monotonic
             self._active_started_monotonic = None
+            self._update_hold_clock(now, False)
             self._status = "paused"
             self._state_machine.set_paused(True)
             self._fault_aggregator.reset()
@@ -376,6 +389,34 @@ class SessionRuntime:
                 int(float(self._latest_metrics.get("elapsed_s", 0)) * 1000),
             )
 
+    def _elapsed_seconds(self, now: float) -> float:
+        """Elapsed active time; plank reports accumulated hold time."""
+        if self.request.exercise == "plank":
+            return self._hold_elapsed_s + (
+                now - self._hold_started_monotonic
+                if self._hold_started_monotonic is not None
+                else 0.0
+            )
+        return self._active_elapsed_s + (
+            now - self._active_started_monotonic
+            if self._active_started_monotonic is not None
+            else 0.0
+        )
+
+    def _update_hold_clock(self, now: float, holding: bool) -> None:
+        if self.request.exercise != "plank":
+            return
+        if self._status != "active" or not holding:
+            if self._hold_started_monotonic is not None:
+                self._hold_elapsed_s += max(
+                    0.0,
+                    now - self._hold_started_monotonic,
+                )
+                self._hold_started_monotonic = None
+            return
+        if self._hold_started_monotonic is None:
+            self._hold_started_monotonic = now
+
     def stop(self) -> dict[str, Any]:
         with self._status_lock:
             if self._status == "finalized":
@@ -383,13 +424,15 @@ class SessionRuntime:
             was_failed = self._status == "failed"
             previous = self._status
             if not was_failed:
+                now = time.monotonic()
                 if self._active_started_monotonic is not None:
                     self._active_elapsed_s += (
-                        time.monotonic() - self._active_started_monotonic
+                        now - self._active_started_monotonic
                     )
                     self._active_started_monotonic = None
+                self._update_hold_clock(now, False)
                 self._latest_metrics["elapsed_s"] = round(
-                    self._active_elapsed_s,
+                    self._elapsed_seconds(now),
                     3,
                 )
                 self._status = "stopping"
@@ -429,7 +472,10 @@ class SessionRuntime:
             if self.request.video_path is None:
                 raise ValueError("video source requires video_path")
             return OpenCvVideoSource(self.request.video_path)
-        return OpenCvCameraSource(self.settings)
+        return OpenCvCameraSource(
+            self.settings,
+            cancel_event=self._stop_event,
+        )
 
     def _capture_loop(self) -> None:
         source = self._source()
@@ -445,6 +491,14 @@ class SessionRuntime:
                 "camera_open_ms",
                 (time.monotonic() - camera_open_started) * 1000,
             )
+            info = getattr(source, "info", None)
+            if callable(info):
+                with self._status_lock:
+                    self._camera_info = info()
+                self._record_startup_timing(
+                    "camera_first_frame_ms",
+                    float(getattr(source, "first_frame_ms", 0.0) or 0.0),
+                )
             first_frame = True
             while not self._stop_event.is_set():
                 frame = source.read()
@@ -492,7 +546,8 @@ class SessionRuntime:
                         pass
                     self._frame_queue.put_nowait(captured)
         except Exception as exc:
-            self._fail("camera_open_failed", str(exc))
+            if not self._stop_event.is_set():
+                self._fail("camera_open_failed", str(exc))
         finally:
             try:
                 source.close()
@@ -644,10 +699,37 @@ class SessionRuntime:
                         )
                     continue
                 self._consume_state_events(item, pose)
+                holding = (
+                    self.request.exercise == "plank"
+                    and pose.detected
+                    and plank_posture_valid(
+                        pose.landmarks,
+                        self._view,
+                        item.frame.shape[1],
+                        item.frame.shape[0],
+                        self.settings.min_visibility,
+                    )
+                )
                 became_active = False
                 with self._status_lock:
                     self._processed_count += 1
                     self._latest_pose = pose
+                    if self._status == "preparing":
+                        self._status = "active"
+                        self._active_started_monotonic = now
+                        self._startup_timings["active_ms"] = round(
+                            (
+                                now
+                                - (
+                                    self._session_started_monotonic
+                                    or now
+                                )
+                            )
+                            * 1000,
+                            3,
+                        )
+                        became_active = True
+                    self._update_hold_clock(now, holding)
                     self._latest_metrics = {
                         "exercise": self.request.exercise,
                         "phase": (
@@ -664,31 +746,8 @@ class SessionRuntime:
                             if pose.angle.angle_deg is not None
                             else None
                         ),
-                        "elapsed_s": round(
-                            self._active_elapsed_s
-                            + (
-                                now - self._active_started_monotonic
-                                if self._active_started_monotonic is not None
-                                else 0.0
-                            ),
-                            3,
-                        ),
+                        "elapsed_s": round(self._elapsed_seconds(now), 3),
                     }
-                    if self._status == "preparing":
-                        self._status = "active"
-                        self._active_started_monotonic = now
-                        self._startup_timings["active_ms"] = round(
-                            (
-                                now
-                                - (
-                                    self._session_started_monotonic
-                                    or now
-                                )
-                            )
-                            * 1000,
-                            3,
-                        )
-                        became_active = True
                 if pose.detected:
                     self._pose_confidence_sum += pose.confidence
                     self._pose_confidence_count += 1
@@ -716,6 +775,9 @@ class SessionRuntime:
                         target_reps=self.request.target_reps,
                         fps=fps,
                         paused=self.status == "paused",
+                        elapsed_s=float(
+                            self._latest_metrics.get("elapsed_s", 0.0)
+                        ),
                         show_metrics=False,
                         highlight_joints=self._active_highlights(item.t_ms),
                     )
@@ -917,7 +979,13 @@ class SessionRuntime:
                 self._jpeg_condition.wait(timeout=timeout)
             return self._jpeg_version, self._latest_jpeg
 
-    def _emit_state(self, status: str, previous: str) -> None:
+    def _emit_state(
+        self,
+        status: str,
+        previous: str,
+        *,
+        error: dict[str, Any] | None = None,
+    ) -> None:
         elapsed_ms = int(
             (
                 time.monotonic()
@@ -929,11 +997,13 @@ class SessionRuntime:
             )
             * 1000
         )
-        self._emit(
-            "session.state",
-            {"status": status, "previous_status": previous},
-            max(0, elapsed_ms),
-        )
+        payload: dict[str, Any] = {
+            "status": status,
+            "previous_status": previous,
+        }
+        if error:
+            payload["error"] = dict(error)
+        self._emit("session.state", payload, max(0, elapsed_ms))
 
     def _emit(
         self,
@@ -979,10 +1049,18 @@ class SessionRuntime:
             self._status = "failed"
             self._error = {"code": code, "message": message[:512]}
         self._stop_event.set()
+        error = dict(self._error) if self._error else None
         try:
-            self._emit_state("failed", previous)
+            self._emit_state("failed", previous, error=error)
         except Exception:
             pass
+        if self._core_reporter is not None:
+            self._core_reporter.submit(
+                "failed",
+                dict(self._latest_metrics),
+                int(float(self._latest_metrics.get("elapsed_s", 0)) * 1000),
+                error=error,
+            )
 
     def _join_threads(self) -> None:
         current = threading.current_thread()
@@ -1077,6 +1155,8 @@ class SessionRuntime:
                 else 0.0
             ),
         )
+        if self.request.exercise == "plank":
+            duration_s = self._elapsed_seconds(time.monotonic())
         mean_confidence = (
             self._pose_confidence_sum / self._pose_confidence_count
             if self._pose_confidence_count

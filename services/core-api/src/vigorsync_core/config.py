@@ -3,11 +3,37 @@
 from __future__ import annotations
 
 import os
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
 
-PROJECT_ROOT = Path(__file__).resolve().parents[4]
+def _environment_path(
+    name: str,
+    default: Path,
+    *,
+    legacy: str | None = None,
+) -> Path:
+    value = os.getenv(name, "").strip()
+    if not value and legacy:
+        value = os.getenv(legacy, "").strip()
+    return (
+        Path(value).expanduser().resolve()
+        if value
+        else default.expanduser().resolve()
+    )
+
+
+def _default_project_root() -> Path:
+    if getattr(sys, "frozen", False):
+        data_root = Path(os.getenv("LOCALAPPDATA") or Path.home()).resolve()
+        return data_root / "VigorSync"
+    return Path(__file__).resolve().parents[4]
+
+
+PROJECT_ROOT = _default_project_root()
+if not os.getenv("VIGORYSYNC_PROJECT_ROOT", "").strip():
+    os.environ["VIGORYSYNC_PROJECT_ROOT"] = str(PROJECT_ROOT)
 
 
 def _env_bool(name: str, default: bool) -> bool:
@@ -46,26 +72,34 @@ class Settings:
     discovery_enabled: bool = True
     discovery_port: int = 8765
     mirror_name: str = "VigorSync Mirror"
+    reconcile_enabled: bool = True
+    reconcile_interval_s: float = 600.0
+    reconcile_settle_s: float = 300.0
+    reconcile_delete_orphans: bool = False
 
     @classmethod
     def from_env(cls) -> "Settings":
-        project_root = Path(
-            os.getenv("VIGORSYNC_PROJECT_ROOT", str(PROJECT_ROOT))
-        ).resolve()
-        webdata = Path(
-            os.getenv("VIGORSYNC_WEBDATA_ROOT", str(project_root / "webdata"))
-        ).resolve()
+        project_root = _environment_path(
+            "VIGORSYNC_PROJECT_ROOT",
+            PROJECT_ROOT,
+        )
+        webdata = _environment_path(
+            "VIGORYSYNC_WEBDATA_ROOT",
+            project_root / "webdata",
+            legacy="VIGORSYNC_WEBDATA_ROOT",
+        )
         return cls(
             project_root=project_root,
-            db_path=Path(
-                os.getenv("VIGORSYNC_CORE_DB", str(webdata / "core" / "core.db"))
-            ).resolve(),
-            session_root=Path(
-                os.getenv(
-                    "VIGORSYNC_SESSION_ROOT",
-                    str(webdata / "sessions"),
-                )
-            ).resolve(),
+            db_path=_environment_path(
+                "VIGORYSYNC_CORE_DB",
+                webdata / "core" / "core.db",
+                legacy="VIGORSYNC_CORE_DB",
+            ),
+            session_root=_environment_path(
+                "VIGORYSYNC_SESSION_ROOT",
+                webdata / "sessions",
+                legacy="VIGORSYNC_SESSION_ROOT",
+            ),
             host=os.getenv("VIGORSYNC_CORE_HOST", "0.0.0.0"),
             port=int(os.getenv("VIGORSYNC_CORE_PORT", "8011")),
             live_url=os.getenv(
@@ -118,8 +152,23 @@ class Settings:
                 "1",
             ).strip().lower()
             not in {"0", "false", "no", "off"},
-            discovery_port=int(os.getenv("VIGORYSYNC_DISCOVERY_PORT", "8765")),
+            discovery_port=int(
+                os.getenv("VIGORYSYNC_DISCOVERY_PORT")
+                or os.getenv("VIGORSYNC_DISCOVERY_PORT")
+                or "8765"
+            ),
             mirror_name=os.getenv("VIGORYSYNC_MIRROR_NAME", "VigorSync Mirror"),
+            reconcile_enabled=_env_bool("VIGORSYNC_RECONCILE_ENABLED", True),
+            reconcile_interval_s=float(
+                os.getenv("VIGORSYNC_RECONCILE_INTERVAL_S", "600")
+            ),
+            reconcile_settle_s=float(
+                os.getenv("VIGORSYNC_RECONCILE_SETTLE_S", "300")
+            ),
+            reconcile_delete_orphans=_env_bool(
+                "VIGORSYNC_RECONCILE_DELETE_ORPHANS",
+                False,
+            ),
         )
 
     def ensure_directories(self) -> None:

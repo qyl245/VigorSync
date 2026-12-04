@@ -37,7 +37,7 @@ def write_json(path: Path, payload: dict[str, Any]) -> None:
 
 def shared_issues() -> dict[str, dict[str, Any]]:
     issues: dict[str, dict[str, Any]] = {}
-    for exercise in ("squat", "pushup"):
+    for exercise in ("squat", "pushup", "plank"):
         payload = load_json(ISSUES_ROOT / f"{exercise}.json")
         for issue in payload["issues"]:
             item = dict(issue)

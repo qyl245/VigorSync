@@ -336,6 +336,7 @@ Pi 阶段后端：
 
 ### 7.3 语音内容
 
+- 播报内容使用问题标题（`title`），陈述问题本身，不使用“应该怎么做”的动作指令。
 - 普通纠错保持 4–10 个汉字。
 - 一次最多一句，不拼接多个问题。
 - 不使用羞辱、医学诊断或绝对化表达。
@@ -448,7 +449,7 @@ configs/issues/
 实现记录（M4.4.1，2026-11-20）：
 
 - 新增共享目录 `configs/issues/` 及 JSON Schema，包含深蹲 6 个、俯卧撑 8 个，
-  共 14 个 canonical issue code。
+  共 14 个 canonical issue code（平板支撑后续新增 7 个，当前共 21 个）。
 - 每个问题统一声明实时/离线支持能力、关节、视角、短句、标题、纠正建议、
   离线指标和限制说明。
 - `pushup_hip_pike` 和 `pushup_elbow_flare` 明确为实时支持、离线暂未复核；
@@ -482,6 +483,18 @@ configs/issues/
 - 固定膝内扣样例 `job_realtime_c59b1b4d` 验收通过。
 
 M4.4 已完成。
+
+实现记录（P1 平板支撑离线复盘，2026-12-03）：
+
+- 新增 7 个平板支撑 canonical issue code：
+  `plank_shoulder_elbow_misalign`、`plank_elbow_angle_off`、
+  `plank_head_lifted`、`plank_head_dropped`、`plank_hip_sag`、
+  `plank_hip_pike`、`plank_body_line_break`。
+- 原 6 个实时码全部支持离线复核，`plank_body_line_break` 作为离线补充；
+  canonical issue code 当前共 21 个。
+- 平板离线不经过 RepChain 计数，直接读取 `landmarks.jsonl` 和
+  `summary.json`，输出坚持时长、有效帧占比、目标达成与问题时间区间。
+- Offline Worker 新增 `/internal/v1/plank-jobs`，Core 按 `job_plank_` 前缀分流。
 
 ## 10. 测试与指标
 

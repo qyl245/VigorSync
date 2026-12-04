@@ -10,6 +10,7 @@ sys.path.insert(0, str(SRC))
 
 from vigorsync_live.state_machine import (
     FormAlert,
+    Phase,
     RepCompleted,
     StateMachine,
     thresholds_for,
@@ -48,6 +49,13 @@ class StateMachineTests(unittest.TestCase):
         self.assertEqual(1, sum(isinstance(item, RepCompleted) for item in events))
         feed(machine, 175, 2200, 3200)
         self.assertEqual(1, machine.reps, "staying at the top must not duplicate")
+
+    def test_plank_hold_never_emits_events(self) -> None:
+        machine = StateMachine("plank", view="side_left")
+        events = feed(machine, 90, 0, 5000)
+        self.assertEqual([], events)
+        self.assertEqual(0, machine.reps)
+        self.assertEqual(Phase.UNKNOWN, machine.display_phase())
 
     def test_shallow_rep_emits_depth_alert(self) -> None:
         machine = StateMachine("squat")

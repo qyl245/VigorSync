@@ -3,11 +3,30 @@
 from __future__ import annotations
 
 import os
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
 
-PROJECT_ROOT = Path(__file__).resolve().parents[4]
+def _environment_path(name: str, default: Path) -> Path:
+    value = os.getenv(name, "").strip()
+    return (
+        Path(value).expanduser().resolve()
+        if value
+        else default.expanduser().resolve()
+    )
+
+
+def _default_project_root() -> Path:
+    if getattr(sys, "frozen", False):
+        data_root = Path(os.getenv("LOCALAPPDATA") or Path.home()).resolve()
+        return data_root / "VigorSync"
+    return Path(__file__).resolve().parents[4]
+
+
+PROJECT_ROOT = _default_project_root()
+if not os.getenv("VIGORYSYNC_PROJECT_ROOT", "").strip():
+    os.environ["VIGORYSYNC_PROJECT_ROOT"] = str(PROJECT_ROOT)
 DEFAULT_CAMERA_INDEX = 1
 
 
@@ -21,6 +40,11 @@ def _env_bool(name: str, default: bool) -> bool:
 def _env_int(name: str, default: int) -> int:
     raw = os.getenv(name)
     return default if raw is None else int(raw)
+
+
+def _env_float(name: str, default: float) -> float:
+    raw = os.getenv(name)
+    return default if raw is None else float(raw)
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,6 +82,8 @@ class Settings:
     calibration_distance_min: float = 0.45
     calibration_distance_max: float = 0.88
     calibration_center_tolerance: float = 0.10
+    camera_first_frame_timeout_s: float = 3.0
+    camera_backend_fallback: bool = False
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -216,6 +242,17 @@ class Settings:
                         )
                     ),
                 ),
+            ),
+            camera_first_frame_timeout_s=max(
+                0.0,
+                min(
+                    30.0,
+                    _env_float("VIGORYSYNC_CAMERA_FIRST_FRAME_TIMEOUT_S", 3.0),
+                ),
+            ),
+            camera_backend_fallback=_env_bool(
+                "VIGORYSYNC_CAMERA_BACKEND_FALLBACK",
+                False,
             ),
         )
 

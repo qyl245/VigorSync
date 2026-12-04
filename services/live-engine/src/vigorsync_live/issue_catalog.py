@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -13,10 +14,21 @@ from typing import Mapping
 from jsonschema import Draft202012Validator
 
 
+def _default_resource_root() -> Path:
+    if getattr(sys, "frozen", False):
+        bundle_root = getattr(sys, "_MEIPASS", None)
+        return (
+            Path(bundle_root).resolve()
+            if bundle_root
+            else Path(sys.executable).resolve().parent
+        )
+    return Path(__file__).resolve().parents[4]
+
+
 PROJECT_ROOT = Path(
     os.getenv(
         "VIGORSYNC_RESOURCE_ROOT",
-        str(Path(__file__).resolve().parents[4]),
+        str(_default_resource_root()),
     )
 ).resolve()
 ISSUES_ROOT = PROJECT_ROOT / "configs" / "issues"
@@ -56,7 +68,7 @@ def load_issue_catalog(
     schema = _read_json(issues_root / "schema.json")
     validator = Draft202012Validator(schema)
     catalog: dict[str, IssueDefinition] = {}
-    for exercise in ("squat", "pushup"):
+    for exercise in ("squat", "pushup", "plank"):
         path = issues_root / f"{exercise}.json"
         payload = _read_json(path)
         errors = sorted(
@@ -128,7 +140,7 @@ def live_speech_texts(
     project_root: str | None = None,
 ) -> tuple[str, ...]:
     texts = {
-        issue.short_cue
+        issue.title
         for issue in load_issue_catalog(project_root).values()
         if issue.live_supported
     }

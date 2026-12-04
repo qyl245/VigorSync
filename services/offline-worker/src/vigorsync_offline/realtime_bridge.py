@@ -32,7 +32,7 @@ def _write_json(path: Path, payload: Any) -> None:
 
 def _catalog(project_root: Path) -> dict[str, dict[str, Any]]:
     issues: dict[str, dict[str, Any]] = {}
-    for exercise in ("squat", "pushup"):
+    for exercise in ("squat", "pushup", "plank"):
         path = project_root / "configs" / "issues" / f"{exercise}.json"
         payload = _read_json(path)
         for issue in payload.get("issues") or []:

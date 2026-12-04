@@ -203,6 +203,9 @@ class _HistoryCard extends StatelessWidget {
     final confidence = (summary?['confidence'] as num?)?.toDouble();
     final duration = formatSessionDuration(summary?['duration_s']);
     final startedAt = formatSessionTime(session.startedAt ?? session.createdAt);
+    final isPlank = session.exercise == 'plank';
+    final holdSeconds =
+        session.analysisSummary?['hold_duration_s'] ?? summary?['duration_s'];
     final palette = context.vigor;
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
@@ -225,7 +228,11 @@ class _HistoryCard extends StatelessWidget {
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
-                  session.exercise == 'squat' ? '深蹲' : '俯卧撑',
+                  session.exercise == 'squat'
+                      ? '深蹲'
+                      : session.exercise == 'plank'
+                      ? '平板支撑'
+                      : '俯卧撑',
                   style: const TextStyle(
                     fontSize: 17,
                     fontWeight: FontWeight.w800,
@@ -275,8 +282,12 @@ class _HistoryCard extends StatelessWidget {
           Row(
             children: [
               _HistoryValue(
-                label: '完成次数',
-                value: reps == null ? '--' : '$reps',
+                label: isPlank ? '坚持时长' : '完成次数',
+                value: isPlank
+                    ? formatSessionClock(holdSeconds)
+                    : reps == null
+                    ? '--'
+                    : '$reps',
               ),
               _HistoryValue(
                 label: '置信度',
@@ -284,7 +295,12 @@ class _HistoryCard extends StatelessWidget {
                     ? '--'
                     : '${(confidence * 100).round()}%',
               ),
-              _HistoryValue(label: '目标', value: '${session.targetReps}'),
+              _HistoryValue(
+                label: isPlank ? '目标秒数' : '目标',
+                value: isPlank
+                    ? '${session.targetReps} 秒'
+                    : '${session.targetReps}',
+              ),
             ],
           ),
           const SizedBox(height: 13),
@@ -292,7 +308,7 @@ class _HistoryCard extends StatelessWidget {
             [
               startedAt,
               sessionViewLabel(session.view),
-              if (duration.isNotEmpty) duration,
+              if (duration.isNotEmpty && !isPlank) duration,
             ].join('  ·  '),
             style: TextStyle(color: palette.muted, fontSize: 10),
           ),

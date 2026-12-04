@@ -35,6 +35,10 @@ JOINT_TRIPLETS = {
         "left": (11, 13, 15),
         "right": (12, 14, 16),
     },
+    "plank": {
+        "left": (11, 13, 15),
+        "right": (12, 14, 16),
+    },
 }
 
 PUSHUP_POSTURE_LANDMARKS = {
@@ -42,6 +46,11 @@ PUSHUP_POSTURE_LANDMARKS = {
     "oblique_left": ((11, 27), (12, 28), (11, 23), (12, 24)),
     "side_right": ((12, 28), (11, 27), (12, 24), (11, 23)),
     "oblique_right": ((12, 28), (11, 27), (12, 24), (11, 23)),
+}
+
+PLANK_POSTURE_LANDMARKS = {
+    "side_left": {"shoulder": 11, "elbow": 13, "wrist": 15, "ankle": 27},
+    "side_right": {"shoulder": 12, "elbow": 14, "wrist": 16, "ankle": 28},
 }
 
 
@@ -171,3 +180,66 @@ def pushup_posture_valid(
         if body_angle <= limit:
             return True
     return not evaluated
+
+
+def plank_posture_valid(
+    landmarks: Sequence[Landmark],
+    view: str,
+    frame_width: int,
+    frame_height: int,
+    min_visibility: float = 0.5,
+    max_body_vertical_deg: float = 40.0,
+    min_elbow_deg: float = 60.0,
+    max_elbow_deg: float = 130.0,
+) -> bool:
+    """Return True only while the user is actually holding a plank.
+
+    Standing, kneeling or resting frames are rejected so the hold timer does
+    not keep counting between sets.
+    """
+    side = {"side_left": "left", "side_right": "right"}.get(view)
+    if side is None:
+        return False
+    by_id = {landmark.id: landmark for landmark in landmarks}
+    other = "right" if side == "left" else "left"
+    for candidate in (side, other):
+        indices = PLANK_POSTURE_LANDMARKS[f"side_{candidate}"]
+        points = [by_id.get(index) for index in indices.values()]
+        if any(point is None for point in points):
+            continue
+        shoulder, elbow, wrist, ankle = points
+        if min(
+            shoulder.visibility,
+            elbow.visibility,
+            wrist.visibility,
+            ankle.visibility,
+        ) < min_visibility:
+            continue
+        horizontal = (
+            abs(shoulder.x - ankle.x) * max(1, frame_width)
+        )
+        vertical = abs(shoulder.y - ankle.y) * max(1, frame_height)
+        body_angle = math.degrees(
+            math.atan2(vertical, max(horizontal, 1e-6))
+        )
+        if body_angle > max_body_vertical_deg:
+            continue
+        first = (
+            (shoulder.x - elbow.x) * frame_width,
+            (shoulder.y - elbow.y) * frame_height,
+        )
+        second = (
+            (wrist.x - elbow.x) * frame_width,
+            (wrist.y - elbow.y) * frame_height,
+        )
+        denominator = math.hypot(*first) * math.hypot(*second)
+        if denominator < 1e-8:
+            continue
+        cosine = (first[0] * second[0] + first[1] * second[1]) / denominator
+        elbow_angle = math.degrees(
+            math.acos(max(-1.0, min(1.0, cosine)))
+        )
+        if not min_elbow_deg <= elbow_angle <= max_elbow_deg:
+            continue
+        return True
+    return False

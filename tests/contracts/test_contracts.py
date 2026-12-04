@@ -80,10 +80,16 @@ class ContractTests(unittest.TestCase):
                 "pushup_hip_sag",
                 "pushup_hip_pike",
                 "pushup_elbow_flare",
+                "plank_shoulder_elbow_misalign",
+                "plank_elbow_angle_off",
+                "plank_head_lifted",
+                "plank_head_dropped",
+                "plank_hip_sag",
+                "plank_hip_pike",
             },
         )
         self.assertEqual(
-            14,
+            21,
             len(contracts.issue_catalog_codes(catalogs)),
         )
 

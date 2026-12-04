@@ -18,6 +18,8 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Any
 
+from env_file import default_env_paths, describe_loads, load_env_files
+
 
 IS_FROZEN = bool(getattr(sys, "frozen", False))
 SOURCE_ROOT = (
@@ -30,6 +32,8 @@ DATA_ROOT = (
     if IS_FROZEN
     else SOURCE_ROOT
 )
+APP_DIR = Path(sys.executable).resolve().parent if IS_FROZEN else SOURCE_ROOT
+ENV_FILE_LOADS = load_env_files(default_env_paths(APP_DIR, SOURCE_ROOT, DATA_ROOT))
 WEB_ROOT = SOURCE_ROOT / "apps" / "mirror" / "web"
 RUNTIME_ROOT = DATA_ROOT / "webdata" / "runtime"
 SESSION_ROOT = DATA_ROOT / "webdata" / "sessions"
@@ -435,6 +439,10 @@ def main() -> int:
     args = parser.parse_args()
 
     configure_logging()
+    for line in describe_loads(ENV_FILE_LOADS):
+        logging.info("machine.env %s", line)
+    if not ENV_FILE_LOADS:
+        logging.info("machine.env 未找到，使用进程环境变量与代码默认值")
     instance = acquire_single_instance()
     if instance is None:
         return 0

@@ -87,6 +87,7 @@ def draw_overlay(
     target_reps: int,
     fps: float,
     paused: bool,
+    elapsed_s: float = 0.0,
     show_metrics: bool = True,
     highlight_joints: Iterable[str] = (),
 ) -> np.ndarray:
@@ -139,12 +140,27 @@ def draw_overlay(
                 )
 
     if show_metrics:
+        is_hold = exercise == "plank"
+        panel_height = 168 if is_hold else 154
         panel_width = min(280, max(220, width // 3))
-        cv2.rectangle(output, (10, 10), (panel_width, 154), (18, 18, 18), -1)
-        cv2.rectangle(output, (10, 10), (panel_width, 154), (70, 70, 70), 1)
+        cv2.rectangle(
+            output,
+            (10, 10),
+            (panel_width, panel_height),
+            (18, 18, 18),
+            -1,
+        )
+        cv2.rectangle(
+            output,
+            (10, 10),
+            (panel_width, panel_height),
+            (70, 70, 70),
+            1,
+        )
+        phase_label = "HOLD" if is_hold else phase.value.upper()
         cv2.putText(
             output,
-            f"{exercise.upper()}  {phase.value.upper()}",
+            f"{exercise.upper()}  {phase_label}",
             (24, 38),
             cv2.FONT_HERSHEY_SIMPLEX,
             0.62,
@@ -152,20 +168,48 @@ def draw_overlay(
             1,
             cv2.LINE_AA,
         )
-        cv2.putText(
-            output,
-            f"{reps}/{target_reps}",
-            (24, 100),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            1.8,
-            (70, 230, 170),
-            3,
-            cv2.LINE_AA,
-        )
+        if is_hold:
+            total_seconds = max(0, int(round(elapsed_s)))
+            main_text = (
+                f"{total_seconds // 60:02d}:{total_seconds % 60:02d}"
+            )
+            cv2.putText(
+                output,
+                main_text,
+                (24, 104),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                2.0,
+                (70, 230, 170),
+                3,
+                cv2.LINE_AA,
+            )
+            cv2.putText(
+                output,
+                f"target {target_reps}s",
+                (24, 132),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.55,
+                (220, 220, 220),
+                1,
+                cv2.LINE_AA,
+            )
+            metric_y = 156
+        else:
+            cv2.putText(
+                output,
+                f"{reps}/{target_reps}",
+                (24, 100),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                1.8,
+                (70, 230, 170),
+                3,
+                cv2.LINE_AA,
+            )
+            metric_y = 132
         cv2.putText(
             output,
             f"fps {fps:4.1f}   conf {pose.confidence:0.2f}",
-            (24, 132),
+            (24, metric_y),
             cv2.FONT_HERSHEY_SIMPLEX,
             0.5,
             (190, 190, 190),

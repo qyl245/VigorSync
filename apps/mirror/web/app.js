@@ -20,6 +20,7 @@ const elements = {
   exercise: document.querySelector("#exercise"),
   view: document.querySelector("#view"),
   targetReps: document.querySelector("#target-reps"),
+  targetRepsLabel: document.querySelector("#target-reps-label"),
   stream: document.querySelector("#stream"),
   calibrationPanel: document.querySelector("#calibration-panel"),
   calibrationHint: document.querySelector("#calibration-hint"),
@@ -32,6 +33,9 @@ const elements = {
   connectionBadge: document.querySelector("#connection-badge"),
   elapsedTime: document.querySelector("#elapsed-time"),
   repCount: document.querySelector("#rep-count"),
+  repUnit: document.querySelector("#rep-unit"),
+  repHeading: document.querySelector("#rep-heading"),
+  summaryRepsLabel: document.querySelector("#summary-reps-label"),
   repCluster: document.querySelector(".rep-cluster"),
   targetProgressText: document.querySelector("#target-progress-text"),
   targetProgress: document.querySelector("#target-progress"),
@@ -68,12 +72,16 @@ const elements = {
   openReportButton: document.querySelector("#open-report-button"),
   latestReport: document.querySelector("#latest-report"),
   latestReportLink: document.querySelector("#latest-report-link"),
+  reportViewer: document.querySelector("#report-viewer"),
+  reportFrame: document.querySelector("#report-frame"),
+  reportBackButton: document.querySelector("#report-back-button"),
   restartButton: document.querySelector("#restart-button"),
 };
 
 const exerciseNames = {
   squat: "深蹲",
   pushup: "俯卧撑",
+  plank: "平板支撑",
 };
 
 const viewNames = {
@@ -123,6 +131,7 @@ let lastMetrics = {
 const jointNames = {
   squat: "膝关节角度",
   pushup: "肘关节角度",
+  plank: "肘关节角度",
 };
 
 async function request(path, options = {}) {
@@ -252,12 +261,22 @@ function formatDuration(seconds) {
 function updateMetrics(metrics) {
   if (!metrics) return;
   lastMetrics = { ...lastMetrics, ...metrics };
+  const hold =
+    lastMetrics.exercise === "plank" || currentSession?.exercise === "plank";
   const reps = Number(lastMetrics.reps || 0);
+  const elapsed = Number(lastMetrics.elapsed_s || 0);
   const target = currentSession?.target_reps ?? Number(elements.targetReps.value);
-  elements.repCount.textContent = String(reps);
-  elements.targetProgressText.textContent = `${reps} / ${target}`;
-  elements.targetProgress.style.width = `${Math.min(100, (reps / Math.max(1, target)) * 100)}%`;
-  elements.repCluster.classList.toggle("target-hit", reps >= target);
+  const progressValue = hold ? elapsed : reps;
+  elements.repCount.textContent = hold
+    ? formatDuration(elapsed)
+    : String(reps);
+  elements.repUnit.textContent = hold ? "秒" : "次";
+  elements.repHeading.textContent = hold ? "HOLD TIME" : "REPETITIONS";
+  elements.targetProgressText.textContent = hold
+    ? `${formatDuration(elapsed)} / ${formatDuration(Number(target) || 0)}`
+    : `${reps} / ${target}`;
+  elements.targetProgress.style.width = `${Math.min(100, (progressValue / Math.max(1, target)) * 100)}%`;
+  elements.repCluster.classList.toggle("target-hit", progressValue >= target);
   elements.elapsedTime.textContent = formatDuration(lastMetrics.elapsed_s);
   elements.phaseLabel.textContent = lastMetrics.paused
     ? "已暂停"
@@ -331,7 +350,7 @@ function setConnection(text, online = false) {
 
 function applyDraftConfig(config) {
   if (!config) return;
-  if (["squat", "pushup"].includes(config.exercise)) {
+  if (["squat", "pushup", "plank"].includes(config.exercise)) {
     elements.exercise.value = config.exercise;
   }
   if (
@@ -351,6 +370,23 @@ function applyDraftConfig(config) {
   if (Number.isInteger(target) && target >= 1 && target <= 500) {
     elements.targetReps.value = String(target);
   }
+}
+
+function syncExerciseForm() {
+  const hold = elements.exercise.value === "plank";
+  for (const option of elements.view.options) {
+    const isSide =
+      option.value === "side_left" || option.value === "side_right";
+    option.disabled = hold && !isSide;
+  }
+  if (
+    hold &&
+    elements.view.value !== "side_left" &&
+    elements.view.value !== "side_right"
+  ) {
+    elements.view.value = "side_left";
+  }
+  elements.targetRepsLabel.textContent = hold ? "目标秒数" : "目标次数";
 }
 
 function isLiveStatus(status) {
@@ -599,8 +635,9 @@ function handleMirrorMessage(message) {
       session_id: message.session_id,
     };
     attachSession(session).catch((error) => {
+      if (currentSession?.session_id !== session.session_id) return;
       setConnection("启动异常");
-      showAlert(error.message);
+      recoverFromFailedSession(error.message || "训练启动超时，请重试。");
     });
     return;
   }
@@ -634,6 +671,19 @@ function updateTrainingControls() {
   elements.stopButton.hidden = !training;
 }
 
+function sessionFailureMessage(payload) {
+  return (
+    payload?.error?.message ||
+    "训练启动失败，请检查镜端摄像头后重试。"
+  );
+}
+
+function recoverFromFailedSession(message) {
+  restart();
+  showSetup();
+  showSetupError(message);
+}
+
 function handleSessionState(sessionId, payload) {
   if (!currentSession || currentSession.session_id !== sessionId) return;
   const status = payload?.status;
@@ -657,10 +707,7 @@ function handleSessionState(sessionId, payload) {
     updateStopButton(status);
   } else if (status === "failed") {
     setConnection("发生错误");
-    showSummary(sessionId).catch((error) => {
-      restart();
-      showSetupError(error.message || "训练发生错误，请重新开始。");
-    });
+    recoverFromFailedSession(sessionFailureMessage(payload));
   } else if (status === "cancelled") {
     restart();
     showHome();
@@ -702,6 +749,19 @@ function applyReportReady(message) {
     firstIssue?.title || "本次未发现可靠问题";
 }
 
+function openReportViewer(url) {
+  if (!url) return;
+  elements.reportFrame.src = url;
+  elements.reportViewer.hidden = false;
+  elements.reportBackButton.focus();
+}
+
+function closeReportViewer() {
+  if (elements.reportViewer.hidden) return;
+  elements.reportViewer.hidden = true;
+  elements.reportFrame.src = "about:blank";
+}
+
 async function waitUntilReady(sessionId) {
   let idleAttempts = 0;
   while (idleAttempts < 240) {
@@ -733,6 +793,7 @@ async function waitUntilReady(sessionId) {
 
 async function attachSession(session, { waitForReady = true } = {}) {
   if (!session?.session_id) return;
+  closeReportViewer();
   const changedSession = currentSession?.session_id !== session.session_id;
   const enteringTraining = changedSession || elements.trainingPanel.hidden;
   if (changedSession) {
@@ -753,11 +814,18 @@ async function attachSession(session, { waitForReady = true } = {}) {
   elements.jointName.textContent =
     jointNames[currentSession.exercise] || "关节角度";
   applyDraftConfig(currentSession);
+  syncExerciseForm();
   if (enteringTraining) {
     resetCalibrationUi();
-    elements.targetProgressText.textContent =
-      `0 / ${currentSession.target_reps}`;
-    elements.repCount.textContent = "0";
+    if (currentSession.exercise === "plank") {
+      elements.targetProgressText.textContent =
+        `00:00 / ${formatDuration(currentSession.target_reps)}`;
+      elements.repCount.textContent = "00:00";
+    } else {
+      elements.targetProgressText.textContent =
+        `0 / ${currentSession.target_reps}`;
+      elements.repCount.textContent = "0";
+    }
     elements.elapsedTime.textContent = "00:00";
     elements.angleValue.textContent = "--";
     elements.angleMarker.style.width = "0%";
@@ -796,7 +864,14 @@ async function syncCurrentSession() {
     const active = response.items?.find((item) => isLiveStatus(item.status));
     if (active) {
       const detail = await request(`/dev/v1/sessions/${active.session_id}`);
-      await attachSession(detail);
+      try {
+        await attachSession(detail);
+      } catch (error) {
+        if (currentSession?.session_id !== detail.session_id) return;
+        recoverFromFailedSession(
+          error.message || "无法恢复当前训练，请重新开始。",
+        );
+      }
       return;
     }
     if (!currentSession) {
@@ -988,7 +1063,11 @@ async function showSummary(sessionId, detail = null) {
   const duration = summary.duration_s ?? lastMetrics.elapsed_s;
   const confidence = summary.mean_confidence ?? lastMetrics.confidence;
   const fps = summary.algorithm?.inference_fps ?? lastMetrics.fps;
-  elements.summaryReps.textContent = String(reps ?? 0);
+  const isHold = session.exercise === "plank";
+  elements.summaryRepsLabel.textContent = isHold ? "保持时长" : "完成次数";
+  elements.summaryReps.textContent = isHold
+    ? formatDuration(duration)
+    : String(reps ?? 0);
   elements.summaryDuration.textContent = formatDuration(duration);
   elements.summaryConfidence.textContent = confidence
     ? `${Math.round(Number(confidence) * 100)}%`
@@ -1020,6 +1099,7 @@ async function showSummary(sessionId, detail = null) {
 
 function restart() {
   if (confirmResolver) settleConfirmation(false);
+  closeReportViewer();
   closeLiveSocket();
   currentSession = null;
   updateTrainingControls();
@@ -1037,6 +1117,8 @@ function restart() {
 }
 
 elements.startForm.addEventListener("submit", startSession);
+elements.exercise.addEventListener("change", syncExerciseForm);
+syncExerciseForm();
 elements.speechButton.addEventListener("click", toggleSpeech);
 elements.pauseButton.addEventListener("click", togglePause);
 elements.cancelButton.addEventListener("click", cancelStart);
@@ -1057,6 +1139,20 @@ elements.restartButton.addEventListener("click", () => {
 elements.homeOpenSetup.addEventListener("click", showSetup);
 elements.setupBackHome.addEventListener("click", showHome);
 elements.recalibrateButton.addEventListener("click", resetCalibrationProfile);
+elements.openReportButton.addEventListener("click", (event) => {
+  event.preventDefault();
+  openReportViewer(elements.openReportButton.href);
+});
+elements.latestReportLink.addEventListener("click", (event) => {
+  event.preventDefault();
+  openReportViewer(elements.latestReportLink.href);
+});
+elements.reportBackButton.addEventListener("click", closeReportViewer);
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !elements.reportViewer.hidden) {
+    closeReportViewer();
+  }
+});
 
 async function initializeMirror() {
   try {

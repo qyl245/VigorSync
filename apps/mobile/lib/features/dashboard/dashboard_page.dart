@@ -12,7 +12,11 @@ typedef StartPlannedTraining = Future<void> Function({
   required int targetReps,
 });
 
-const _exerciseLabels = {'squat': '深蹲', 'pushup': '俯卧撑'};
+const _exerciseLabels = {
+  'squat': '深蹲',
+  'pushup': '俯卧撑',
+  'plank': '平板支撑',
+};
 
 const _viewLabels = {
   'front': '正面',
@@ -375,9 +379,10 @@ class _TodayPlanCard extends StatelessWidget {
     final sets = (item?['sets'] as num?)?.toInt();
     final reps = (item?['target_reps'] as num?)?.toInt();
     final note = '${item?['note'] ?? ''}'.trim();
+    final unit = exercise == 'plank' ? '秒' : '次';
     final detail = [
       if (sets != null) '$sets 组',
-      if (reps != null) '每组 $reps 次',
+      if (reps != null) '每组 $reps $unit',
     ].join(' × ');
     final canStart = item != null && _canStartPlan(item);
     return Container(
@@ -1172,10 +1177,11 @@ class _PlanRow extends StatelessWidget {
     final sets = (item['sets'] as num?)?.toInt();
     final reps = (item['target_reps'] as num?)?.toInt();
     final note = '${item['note'] ?? ''}'.trim();
+    final unit = item['exercise'] == 'plank' ? '秒' : '次';
     final detail = [
       if (viewLabel != null) viewLabel,
       if (sets != null) '$sets 组',
-      if (reps != null) '$reps 次',
+      if (reps != null) '$reps $unit',
     ].whereType<String>().join(' · ');
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
@@ -1259,11 +1265,23 @@ class _PlanEditorSheetState extends State<_PlanEditorSheet> {
     text: widget.initial?['sets']?.toString() ?? '',
   );
   late final TextEditingController _repsController = TextEditingController(
-    text: widget.initial?['target_reps']?.toString() ?? '12',
+    text:
+        widget.initial?['target_reps']?.toString() ??
+        (_exercise == 'plank' ? '60' : '12'),
   );
   late final TextEditingController _noteController = TextEditingController(
     text: widget.initial?['note']?.toString() ?? '',
   );
+
+  @override
+  void initState() {
+    super.initState();
+    if (_exercise == 'plank' &&
+        _view != 'side_left' &&
+        _view != 'side_right') {
+      _view = 'side_left';
+    }
+  }
 
   @override
   void dispose() {
@@ -1279,7 +1297,13 @@ class _PlanEditorSheetState extends State<_PlanEditorSheet> {
     final sets = setText.isEmpty ? null : int.tryParse(setText);
     if (reps == null || reps < 1) {
       ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('请填写有效的目标次数')));
+          .showSnackBar(
+        SnackBar(
+          content: Text(
+            _exercise == 'plank' ? '请填写有效的目标秒数' : '请填写有效的目标次数',
+          ),
+        ),
+      );
       return;
     }
     if (setText.isNotEmpty && (sets == null || sets < 1)) {
@@ -1322,25 +1346,48 @@ class _PlanEditorSheetState extends State<_PlanEditorSheet> {
               segments: const [
                 ButtonSegment(value: 'squat', label: Text('深蹲')),
                 ButtonSegment(value: 'pushup', label: Text('俯卧撑')),
+                ButtonSegment(value: 'plank', label: Text('平板')),
               ],
               selected: {_exercise},
               onSelectionChanged: (value) {
-                setState(() => _exercise = value.first);
+                setState(() {
+                  final previous = _exercise;
+                  _exercise = value.first;
+                  if (_exercise != previous) {
+                    final current = _repsController.text.trim();
+                    final previousDefault = previous == 'plank' ? '60' : '12';
+                    if (current == previousDefault) {
+                      _repsController.text = _exercise == 'plank'
+                          ? '60'
+                          : '12';
+                    }
+                  }
+                  if (_exercise == 'plank' &&
+                      _view != 'side_left' &&
+                      _view != 'side_right') {
+                    _view = 'side_left';
+                  }
+                });
               },
             ),
             const SizedBox(height: 12),
             DropdownButtonFormField<String>(
+              key: ValueKey('view-$_exercise'),
               initialValue: _view,
               decoration: const InputDecoration(labelText: '视角（选填）'),
-              items: const [
-                DropdownMenuItem(value: '', child: Text('不填写')),
-                DropdownMenuItem(value: 'front', child: Text('正面')),
-                DropdownMenuItem(value: 'rear', child: Text('背面')),
-                DropdownMenuItem(value: 'oblique_left', child: Text('左斜')),
-                DropdownMenuItem(value: 'oblique_right', child: Text('右斜')),
-                DropdownMenuItem(value: 'side_left', child: Text('左侧')),
-                DropdownMenuItem(value: 'side_right', child: Text('右侧')),
-                DropdownMenuItem(value: 'unknown', child: Text('未知')),
+              items: [
+                if (_exercise != 'plank') ...const [
+                  DropdownMenuItem(value: '', child: Text('不填写')),
+                  DropdownMenuItem(value: 'front', child: Text('正面')),
+                  DropdownMenuItem(value: 'rear', child: Text('背面')),
+                  DropdownMenuItem(value: 'oblique_left', child: Text('左斜')),
+                  DropdownMenuItem(value: 'oblique_right', child: Text('右斜')),
+                ],
+                const DropdownMenuItem(value: 'side_left', child: Text('左侧')),
+                const DropdownMenuItem(value: 'side_right', child: Text('右侧')),
+                if (_exercise != 'plank') ...const [
+                  DropdownMenuItem(value: 'unknown', child: Text('未知')),
+                ],
               ],
               onChanged: (value) => setState(() => _view = value ?? ''),
             ),
@@ -1359,7 +1406,9 @@ class _PlanEditorSheetState extends State<_PlanEditorSheet> {
                   child: TextField(
                     controller: _repsController,
                     keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(labelText: '每组次数'),
+                    decoration: InputDecoration(
+                      labelText: _exercise == 'plank' ? '目标秒数' : '每组次数',
+                    ),
                   ),
                 ),
               ],

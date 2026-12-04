@@ -24,7 +24,8 @@
       "type": "string",
       "enum": [
         "squat",
-        "pushup"
+        "pushup",
+        "plank"
       ]
     },
     "View": {
@@ -190,7 +191,14 @@
         "pushup_elbow_flare",
         "pushup_asymmetry",
         "pushup_tempo_inconsistent",
-        "pushup_stability_low"
+        "pushup_stability_low",
+        "plank_shoulder_elbow_misalign",
+        "plank_elbow_angle_off",
+        "plank_head_lifted",
+        "plank_head_dropped",
+        "plank_hip_sag",
+        "plank_hip_pike",
+        "plank_body_line_break"
       ]
     },
     "Confidence": {

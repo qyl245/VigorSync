@@ -144,6 +144,66 @@ class FormRuleTests(unittest.TestCase):
             result.candidates[0].joints,
         )
 
+    @staticmethod
+    def _plank_positions(hip_y: float) -> dict[int, tuple[float, float]]:
+        ear_y = 0.60 + 0.4 * (0.60 - hip_y)
+        return {
+            0: (0.80, 0.58),
+            7: (0.78, ear_y),
+            8: (0.78, ear_y),
+            11: (0.70, 0.60),
+            12: (0.70, 0.60),
+            13: (0.70, 0.80),
+            14: (0.70, 0.80),
+            15: (0.55, 0.80),
+            16: (0.55, 0.80),
+            23: (0.50, hip_y),
+            24: (0.50, hip_y),
+            27: (0.25, 0.60),
+            28: (0.25, 0.60),
+        }
+
+    def test_plank_neutral_pose_has_no_faults(self) -> None:
+        detector = FormFaultDetector("plank", "side_right")
+        pose = pose_with(self._plank_positions(0.60))
+        result = detector.detect(pose, Phase.UNKNOWN, 640, 480)
+        self.assertEqual((), result.candidates)
+        self.assertIn("plank_hip_sag", result.evaluated_codes)
+        self.assertIn("plank_elbow_angle_off", result.evaluated_codes)
+
+    def test_plank_hip_sag_side_view(self) -> None:
+        detector = FormFaultDetector("plank", "side_right")
+        pose = pose_with(self._plank_positions(0.68))
+        result = detector.detect(pose, Phase.UNKNOWN, 640, 480)
+        self.assertEqual(
+            ("plank_hip_sag",),
+            tuple(fault.code for fault in result.candidates),
+        )
+
+    def test_plank_hip_pike_side_view(self) -> None:
+        detector = FormFaultDetector("plank", "side_right")
+        pose = pose_with(self._plank_positions(0.52))
+        result = detector.detect(pose, Phase.UNKNOWN, 640, 480)
+        self.assertEqual(
+            ("plank_hip_pike",),
+            tuple(fault.code for fault in result.candidates),
+        )
+
+    def test_plank_head_lifted_side_view(self) -> None:
+        detector = FormFaultDetector("plank", "side_right")
+        pose = pose_with(
+            {
+                **self._plank_positions(0.60),
+                7: (0.80, 0.50),
+                8: (0.80, 0.50),
+            }
+        )
+        result = detector.detect(pose, Phase.UNKNOWN, 640, 480)
+        self.assertEqual(
+            ("plank_head_lifted",),
+            tuple(fault.code for fault in result.candidates),
+        )
+
     def test_low_visibility_is_not_evaluated(self) -> None:
         detector = FormFaultDetector("squat", "front")
         pose = pose_with({}, visibility=0.2)

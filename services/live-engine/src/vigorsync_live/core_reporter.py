@@ -31,6 +31,8 @@ class CoreReporter:
         status: str,
         payload: dict[str, Any],
         t_ms: int,
+        *,
+        error: dict[str, Any] | None = None,
     ) -> None:
         if self._closed or not self.core_url:
             return
@@ -39,6 +41,8 @@ class CoreReporter:
             "t_ms": max(0, int(t_ms)),
             "payload": payload,
         }
+        if error:
+            item["error"] = error
         try:
             self._queue.put_nowait(item)
         except queue.Full:

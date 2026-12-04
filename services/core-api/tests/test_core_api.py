@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import sys
+import time
 from contextlib import closing
 import tempfile
 from datetime import datetime, timedelta
@@ -18,6 +20,7 @@ from fastapi.testclient import TestClient
 SRC = Path(__file__).resolve().parents[1] / "src"
 sys.path.insert(0, str(SRC))
 
+from vigorsync_core import config as core_config
 from vigorsync_core.app import create_app
 from vigorsync_core.config import Settings
 from vigorsync_core.discovery import build_discovery_response
@@ -96,6 +99,41 @@ class FakeOffline:
 
     async def get_job(self, job_id: str) -> dict[str, Any]:
         return self.jobs[job_id]
+
+    async def enqueue_plank(self, payload: dict[str, Any]) -> dict[str, Any]:
+        job_id = payload["job_id"]
+        self.calls.append(("enqueue_plank", job_id))
+        self.payloads.append(dict(payload))
+        self.jobs[job_id] = {
+            "job_id": job_id,
+            "status": "queued",
+            "stage": "queued",
+            "progress": 0.0,
+        }
+        return self.jobs[job_id]
+
+    async def get_plank_job(self, job_id: str) -> dict[str, Any]:
+        return self.jobs[job_id]
+
+    async def get_plank_result(self, job_id: str) -> dict[str, Any]:
+        self.calls.append(("plank_result", job_id))
+        return {
+            "sample": {
+                "status": "ok",
+                "exercise": "plank",
+                "rep_count": 0,
+                "rejected_rep_count": 0,
+                "duration_seconds": 61.2,
+                "hold_duration_s": 61.2,
+                "valid_frame_ratio": 0.92,
+                "target_seconds": 60,
+                "quality_status": "pass",
+                "active_issue_count": 0,
+                "severity_counts": {"high": 0, "medium": 0, "low": 0},
+            },
+            "confidence": {"mean_confidence": 0.9},
+            "issues": [],
+        }
 
     async def get_result(self, job_id: str) -> dict[str, Any]:
         self.calls.append(("result", job_id))
@@ -200,6 +238,18 @@ class CoreApiTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.temp.cleanup()
 
+    def test_frozen_config_uses_local_data_without_source_parents(self) -> None:
+        with patch.dict(
+            os.environ,
+            {"LOCALAPPDATA": self.temp.name},
+            clear=False,
+        ), patch.object(sys, "frozen", True, create=True):
+            root = core_config._default_project_root()
+        self.assertEqual(
+            (Path(self.temp.name) / "VigorSync").resolve(),
+            root,
+        )
+
     def create_session(self) -> dict[str, Any]:
         response = self.client.post(
             "/api/v1/sessions",
@@ -249,9 +299,18 @@ class CoreApiTests(unittest.TestCase):
 
         cached_app = create_app(settings, self.live, self.offline)
         FakeWeatherClient.error = RuntimeError("provider offline")
+
+        class StaleLoop:
+            @staticmethod
+            def time() -> float:
+                return 3601.0
+
         with patch(
             "vigorsync_core.app.httpx.AsyncClient",
             FakeWeatherClient,
+        ), patch(
+            "vigorsync_core.app.asyncio.get_running_loop",
+            return_value=StaleLoop(),
         ):
             with TestClient(cached_app) as client:
                 cached_response = client.get("/dev/v1/weather")
@@ -364,6 +423,47 @@ class CoreApiTests(unittest.TestCase):
         self.assertGreaterEqual(len(events["items"]), 5)
         self.assertTrue(
             any(item["type"] == "session.state" for item in events["items"])
+        )
+
+    def test_live_failure_marks_session_failed(self) -> None:
+        session = self.create_session()
+        session_id = session["session_id"]
+        started = self.client.post(
+            f"/api/v1/sessions/{session_id}/start",
+            headers={**self.headers, "Idempotency-Key": "start-fail-1"},
+        )
+        self.assertEqual(200, started.status_code, started.text)
+        failed = self.client.post(
+            f"/api/v1/internal/sessions/{session_id}/state",
+            json={
+                "status": "failed",
+                "t_ms": 266,
+                "payload": {},
+                "error": {
+                    "code": "camera_open_failed",
+                    "message": "cannot open camera index 1",
+                },
+            },
+        )
+        self.assertEqual(200, failed.status_code, failed.text)
+        detail = self.client.get(f"/dev/v1/sessions/{session_id}").json()
+        self.assertEqual("failed", detail["status"])
+        self.assertEqual("camera_open_failed", detail["error"]["code"])
+
+        events = self.client.get(
+            f"/api/v1/sessions/{session_id}/events",
+            headers=self.headers,
+        ).json()["items"]
+        failed_states = [
+            item
+            for item in events
+            if item["type"] == "session.state"
+            and item["payload"].get("status") == "failed"
+        ]
+        self.assertEqual(1, len(failed_states))
+        self.assertEqual(
+            "cannot open camera index 1",
+            failed_states[0]["payload"]["error"]["message"],
         )
 
     def test_pairing_devices_are_deduplicated_by_name(self) -> None:
@@ -739,6 +839,97 @@ class CoreApiTests(unittest.TestCase):
         self.assertEqual("ok", health["status"])
         self.assertEqual("disabled", health["offline_worker"])
 
+    def test_plank_requires_side_view(self) -> None:
+        response = self.client.post(
+            "/api/v1/sessions",
+            headers={**self.headers, "Idempotency-Key": "plank-front"},
+            json={"exercise": "plank", "view": "front", "target_reps": 60},
+        )
+        self.assertEqual(400, response.status_code, response.text)
+        self.assertEqual(
+            "plank_requires_side_view",
+            response.json()["detail"],
+        )
+
+    def test_plank_stop_enqueues_offline_analysis(self) -> None:
+        created = self.client.post(
+            "/api/v1/sessions",
+            headers={**self.headers, "Idempotency-Key": "plank-create"},
+            json={"exercise": "plank", "view": "side_left", "target_reps": 60},
+        )
+        self.assertEqual(200, created.status_code, created.text)
+        session_id = created.json()["session_id"]
+        started = self.client.post(
+            f"/api/v1/sessions/{session_id}/start",
+            headers={**self.headers, "Idempotency-Key": "plank-start"},
+        )
+        self.assertEqual(200, started.status_code, started.text)
+        self.client.post(
+            f"/api/v1/internal/sessions/{session_id}/state",
+            json={
+                "status": "active",
+                "t_ms": 300,
+                "payload": {
+                    "exercise": "plank",
+                    "phase": "unknown",
+                    "reps": 0,
+                    "confidence": 0.9,
+                    "fps": 12.0,
+                    "paused": False,
+                },
+            },
+        )
+        stopped = self.client.post(
+            f"/api/v1/sessions/{session_id}/stop",
+            headers={**self.headers, "Idempotency-Key": "plank-stop"},
+        )
+        self.assertEqual(200, stopped.status_code, stopped.text)
+        body = stopped.json()
+        self.assertEqual("analyzing", body["status"])
+        job_id = body["job_id"]
+        self.assertTrue(job_id.startswith("job_plank_"))
+        self.assertEqual(("enqueue_plank", job_id), self.offline.calls[-1])
+        payload = self.offline.payloads[-1]
+        self.assertEqual("/tmp/landmarks.jsonl", payload["landmarks_path"])
+        self.assertEqual("/tmp/summary.json", payload["summary_path"])
+        self.assertEqual(60, payload["target_seconds"])
+        self.assertEqual("side_left", payload["view"])
+
+    def test_plank_report_serves_summary_without_html(self) -> None:
+        created = self.client.post(
+            "/api/v1/sessions",
+            headers={**self.headers, "Idempotency-Key": "plank-report"},
+            json={"exercise": "plank", "view": "side_left", "target_reps": 60},
+        )
+        self.assertEqual(200, created.status_code, created.text)
+        session_id = created.json()["session_id"]
+        summary = {
+            "status": "ok",
+            "rep_count": 0,
+            "hold_duration_s": 61.2,
+            "duration_s": 61.2,
+            "quality_status": "pass",
+            "active_issue_count": 0,
+            "severity_counts": {},
+            "issues": [],
+        }
+        Database(self.settings.db_path).update_session(
+            session_id,
+            status="completed",
+            analysis_summary=summary,
+            report_url=None,
+        )
+        report = self.client.get(
+            f"/api/v1/sessions/{session_id}/report",
+            headers={"Authorization": f"Bearer {self.token}"},
+        )
+        self.assertEqual(200, report.status_code, report.text)
+        self.assertIsNone(report.json()["report_url"])
+        self.assertEqual(
+            61.2,
+            report.json()["summary"]["hold_duration_s"],
+        )
+
     def test_mirror_websocket_snapshot(self) -> None:
         self.create_session()
         with self.client.websocket_connect(
@@ -936,6 +1127,159 @@ class CoreApiTests(unittest.TestCase):
             headers={"Authorization": f"Bearer {self.token}"},
         ).json()["items"]
         self.assertNotIn(session_id, {item["session_id"] for item in listed})
+
+    def test_artifact_manifest_registers_and_cleans_up_with_session(self) -> None:
+        session = self.create_session()
+        session_id = session["session_id"]
+        session_dir = self.settings.session_root / session_id
+        (session_dir / "input").mkdir(parents=True)
+        (session_dir / "live").mkdir()
+        video = session_dir / "input" / "source.mp4"
+        video.write_bytes(b"video")
+        landmarks = session_dir / "input" / "landmarks.jsonl"
+        landmarks.write_text("{}\n", encoding="utf-8")
+        summary = session_dir / "live" / "summary.json"
+        summary.write_text("{}", encoding="utf-8")
+        missing_events = session_dir / "live" / "events.jsonl"
+
+        database = Database(self.settings.db_path)
+        database.update_session(session_id, status="stopping")
+        finalized = self.client.post(
+            f"/api/v1/internal/sessions/{session_id}/finalize",
+            json={
+                "artifacts": {
+                    "video_path": str(video),
+                    "landmarks_path": str(landmarks),
+                    "events_path": str(missing_events),
+                    "summary_path": str(summary),
+                },
+                "summary": {"reps": 4, "duration_s": 6.0},
+            },
+        )
+        self.assertEqual(200, finalized.status_code, finalized.text)
+
+        artifacts = {
+            item["artifact_id"]: item
+            for item in database.list_artifacts(session_id)
+        }
+        self.assertEqual(
+            {"video", "landmarks", "events", "summary"},
+            set(artifacts),
+        )
+        self.assertEqual("ready", artifacts["video"]["state"])
+        self.assertEqual(video.stat().st_size, artifacts["video"]["size_bytes"])
+        self.assertEqual("missing", artifacts["events"]["state"])
+
+        database.update_session(
+            session_id,
+            status="completed",
+            analysis_stage="completed",
+            analysis_progress=1.0,
+        )
+        deleted = self.client.delete(
+            f"/api/v1/sessions/{session_id}",
+            headers={"Authorization": f"Bearer {self.token}"},
+        )
+        self.assertEqual(200, deleted.status_code, deleted.text)
+        self.assertFalse(session_dir.exists())
+        self.assertEqual([], database.list_artifacts(session_id))
+        self.assertEqual([], database.list_pending_deletions())
+
+    def test_failed_file_removal_is_queued_for_retry(self) -> None:
+        session = self.create_session()
+        session_id = session["session_id"]
+        session_dir = self.settings.session_root / session_id
+        (session_dir / "input").mkdir(parents=True)
+        (session_dir / "input" / "source.mp4").write_bytes(b"video")
+        database = Database(self.settings.db_path)
+        database.update_session(
+            session_id,
+            status="completed",
+            analysis_stage="completed",
+            analysis_progress=1.0,
+        )
+        with patch(
+            "vigorsync_core.app.shutil.rmtree",
+            side_effect=PermissionError("file is locked"),
+        ):
+            deleted = self.client.delete(
+                f"/api/v1/sessions/{session_id}",
+                headers={"Authorization": f"Bearer {self.token}"},
+            )
+        self.assertEqual(200, deleted.status_code, deleted.text)
+        self.assertTrue(session_dir.exists())
+        self.assertFalse(database.session_exists(session_id))
+        pending = database.list_pending_deletions()
+        self.assertEqual(1, len(pending))
+        self.assertEqual(1, pending[0]["attempts"])
+        self.assertEqual("session", pending[0]["root"])
+        self.assertEqual(session_id, pending[0]["rel_path"])
+
+    def test_reconcile_marks_missing_artifacts_and_removes_orphans(self) -> None:
+        root = Path(self.temp.name) / "reconcile"
+        settings = replace(
+            self.settings,
+            db_path=root / "core.db",
+            session_root=root / "sessions",
+            offline_data_root=root / "offline",
+            reconcile_settle_s=0.0,
+            reconcile_interval_s=3600.0,
+            reconcile_delete_orphans=True,
+        )
+        settings.ensure_directories()
+        database = Database(settings.db_path)
+        database.create_session(
+            session_id="s_manifest_probe",
+            exercise="squat",
+            view="front",
+            target_reps=5,
+            notes=None,
+        )
+        database.register_artifact(
+            session_id="s_manifest_probe",
+            artifact_id="video",
+            root="session",
+            rel_path="s_manifest_probe/input/source.mp4",
+            size_bytes=5,
+            state="ready",
+        )
+        orphan_dir = settings.session_root / "s_orphan_probe"
+        orphan_dir.mkdir(parents=True)
+        stale = time.time() - 3600
+        os.utime(orphan_dir, (stale, stale))
+
+        with TestClient(create_app(settings, FakeLive(root), FakeOffline())) as _:
+            artifacts = database.list_artifacts("s_manifest_probe")
+            self.assertEqual("missing", artifacts[0]["state"])
+            self.assertFalse(orphan_dir.exists())
+            self.assertEqual([], database.list_pending_deletions())
+
+    def test_reconcile_keeps_orphans_by_default(self) -> None:
+        root = Path(self.temp.name) / "reconcile_dry_run"
+        settings = replace(
+            self.settings,
+            db_path=root / "core.db",
+            session_root=root / "sessions",
+            offline_data_root=root / "offline",
+            reconcile_settle_s=0.0,
+            reconcile_interval_s=3600.0,
+        )
+        settings.ensure_directories()
+        orphan_dir = settings.session_root / "s_keep_orphan"
+        orphan_dir.mkdir(parents=True)
+        stale = time.time() - 3600
+        os.utime(orphan_dir, (stale, stale))
+
+        with TestClient(create_app(settings, FakeLive(root), FakeOffline())) as _:
+            self.assertTrue(orphan_dir.exists())
+        self.assertEqual([], Database(settings.db_path).list_pending_deletions())
+
+    def test_dev_maintenance_reconcile_reports_stats(self) -> None:
+        response = self.client.post("/dev/v1/maintenance/reconcile")
+        self.assertEqual(200, response.status_code, response.text)
+        payload = response.json()
+        self.assertIn("stats", payload)
+        self.assertIn("pending_after", payload)
 
     def test_daily_trend_uses_summary_duration_and_timestamp_fallback(
         self,

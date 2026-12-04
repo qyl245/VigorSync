@@ -276,7 +276,7 @@ def load_issue_catalogs() -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
     schema = load_json(ISSUE_SCHEMA_PATH)
     catalogs = {
         exercise: load_json(ISSUES_DIR / f"{exercise}.json")
-        for exercise in ("squat", "pushup")
+        for exercise in ("squat", "pushup", "plank")
     }
     return schema, catalogs
 

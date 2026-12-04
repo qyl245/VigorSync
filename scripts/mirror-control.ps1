@@ -9,6 +9,8 @@ param(
 $ErrorActionPreference = "Stop"
 $projectRoot = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot "python-env.ps1")
+. (Join-Path $PSScriptRoot "machine-env.ps1")
+Import-VigorSyncMachineEnv -ProjectRoot $projectRoot
 $runtimeDir = Join-Path $projectRoot "webdata\runtime"
 $statePath = Join-Path $runtimeDir "mirror-state.json"
 $liveLog = Join-Path $runtimeDir "live-engine.log"
@@ -25,7 +27,12 @@ $mirrorUrl = "http://127.0.0.1:8080"
 $liveHealth = "http://127.0.0.1:8020/api/v1/health"
 $coreHealth = "http://127.0.0.1:8011/api/v1/health"
 $offlineHealth = "http://127.0.0.1:8030/api/v1/health"
-$offlineToken = "vigorsync-offline-dev"
+$offlineToken = if ($env:VIGORYSYNC_OFFLINE_INTERNAL_TOKEN) {
+    $env:VIGORYSYNC_OFFLINE_INTERNAL_TOKEN
+}
+else {
+    "vigorsync-offline-dev"
+}
 
 function Test-HttpOk {
     param([string]$Url)

@@ -203,10 +203,22 @@ class _HomePageState extends State<HomePage> {
                     segments: const [
                       ButtonSegment(value: 'squat', label: Text('深蹲')),
                       ButtonSegment(value: 'pushup', label: Text('俯卧撑')),
+                      ButtonSegment(value: 'plank', label: Text('平板')),
                     ],
                     selected: {_exercise},
                     onSelectionChanged: (value) {
-                      setState(() => _exercise = value.first);
+                      setState(() {
+                        final previous = _exercise;
+                        _exercise = value.first;
+                        if (_exercise != previous) {
+                          _targetReps = _exercise == 'plank' ? 60 : 12;
+                        }
+                        if (_exercise == 'plank' &&
+                            _view != 'side_left' &&
+                            _view != 'side_right') {
+                          _view = 'side_left';
+                        }
+                      });
                       _scheduleConfigSync();
                     },
                     style: ButtonStyle(
@@ -218,23 +230,27 @@ class _HomePageState extends State<HomePage> {
                   ),
                   const SizedBox(height: 14),
                   DropdownButtonFormField<String>(
-                    key: ValueKey(_view),
+                    key: ValueKey('view-$_exercise-$_view'),
                     initialValue: _view,
                     decoration: const InputDecoration(labelText: '镜端机位'),
                     dropdownColor: palette.elevated,
-                    items: const [
-                      DropdownMenuItem(value: 'front', child: Text('正面')),
-                      DropdownMenuItem(value: 'rear', child: Text('背面')),
-                      DropdownMenuItem(value: 'side_left', child: Text('左侧')),
-                      DropdownMenuItem(value: 'side_right', child: Text('右侧')),
-                      DropdownMenuItem(
-                        value: 'oblique_left',
-                        child: Text('左斜侧'),
-                      ),
-                      DropdownMenuItem(
-                        value: 'oblique_right',
-                        child: Text('右斜侧'),
-                      ),
+                    items: [
+                      if (_exercise != 'plank') ...const [
+                        DropdownMenuItem(value: 'front', child: Text('正面')),
+                        DropdownMenuItem(value: 'rear', child: Text('背面')),
+                      ],
+                      const DropdownMenuItem(value: 'side_left', child: Text('左侧')),
+                      const DropdownMenuItem(value: 'side_right', child: Text('右侧')),
+                      if (_exercise != 'plank') ...const [
+                        DropdownMenuItem(
+                          value: 'oblique_left',
+                          child: Text('左斜侧'),
+                        ),
+                        DropdownMenuItem(
+                          value: 'oblique_right',
+                          child: Text('右斜侧'),
+                        ),
+                      ],
                     ],
                     onChanged: (value) {
                       if (value != null) {
@@ -246,6 +262,7 @@ class _HomePageState extends State<HomePage> {
                   const SizedBox(height: 18),
                   _TargetSelector(
                     value: _targetReps,
+                    hold: _exercise == 'plank',
                     onChanged: (value) {
                       setState(() => _targetReps = value);
                       _scheduleConfigSync();
@@ -307,9 +324,14 @@ class _HomePageState extends State<HomePage> {
 }
 
 class _TargetSelector extends StatelessWidget {
-  const _TargetSelector({required this.value, required this.onChanged});
+  const _TargetSelector({
+    required this.value,
+    required this.hold,
+    required this.onChanged,
+  });
 
   final int value;
+  final bool hold;
   final ValueChanged<int> onChanged;
 
   @override
@@ -317,7 +339,10 @@ class _TargetSelector extends StatelessWidget {
     final palette = context.vigor;
     return Row(
       children: [
-        Text('目标次数', style: TextStyle(color: palette.muted, fontSize: 13)),
+        Text(
+          hold ? '目标秒数' : '目标次数',
+          style: TextStyle(color: palette.muted, fontSize: 13),
+        ),
         const Spacer(),
         IconButton(
           onPressed: value > 1 ? () => onChanged(value - 1) : null,
@@ -380,6 +405,7 @@ class _SessionTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isPlank = session.exercise == 'plank';
     final reps = (session.liveSummary?['reps'] as num?)?.toInt();
     final palette = context.vigor;
     return Container(
@@ -402,7 +428,11 @@ class _SessionTile extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  session.exercise == 'squat' ? '深蹲' : '俯卧撑',
+                  session.exercise == 'squat'
+                      ? '深蹲'
+                      : session.exercise == 'plank'
+                      ? '平板支撑'
+                      : '俯卧撑',
                   style: const TextStyle(fontWeight: FontWeight.w700),
                 ),
                 const SizedBox(height: 3),
@@ -417,7 +447,11 @@ class _SessionTile extends StatelessWidget {
             ),
           ),
           Text(
-            reps == null ? '--' : '$reps 次',
+            isPlank
+                ? formatSessionClock(session.liveSummary?['duration_s'])
+                : reps == null
+                ? '--'
+                : '$reps 次',
             style: TextStyle(
               color: palette.accent,
               fontWeight: FontWeight.w700,

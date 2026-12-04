@@ -69,6 +69,7 @@ class _SessionReportPageState extends State<SessionReportPage> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final palette = context.vigor;
+    final isPlank = widget.session.exercise == 'plank';
     final summary =
         (_report?['summary'] as Map<String, dynamic>?) ??
         widget.session.analysisSummary ??
@@ -113,6 +114,8 @@ class _SessionReportPageState extends State<SessionReportPage> {
                           Text(
                             widget.session.exercise == 'squat'
                                 ? '深蹲复盘'
+                                : widget.session.exercise == 'plank'
+                                ? '平板支撑复盘'
                                 : '俯卧撑复盘',
                             style: theme.textTheme.titleLarge,
                           ),
@@ -140,16 +143,25 @@ class _SessionReportPageState extends State<SessionReportPage> {
                     children: [
                       Expanded(
                         child: _ReportMetric(
-                          label: '离线计数',
-                          value: '${summary['rep_count'] ?? 0}',
+                          label: isPlank ? '坚持时长' : '离线计数',
+                          value: isPlank
+                              ? formatSessionClock(
+                                  summary['hold_duration_s'] ??
+                                      summary['duration_s'],
+                                )
+                              : '${summary['rep_count'] ?? 0}',
                           accent: palette.accent,
                         ),
                       ),
                       const SizedBox(width: 10),
                       Expanded(
                         child: _ReportMetric(
-                          label: '实时计数',
-                          value: '${widget.session.liveSummary?['reps'] ?? '--'}',
+                          label: isPlank ? '实时时长' : '实时计数',
+                          value: isPlank
+                              ? formatSessionClock(
+                                  widget.session.liveSummary?['duration_s'],
+                                )
+                              : '${widget.session.liveSummary?['reps'] ?? '--'}',
                           accent: palette.cyan,
                         ),
                       ),
@@ -186,12 +198,14 @@ class _SessionReportPageState extends State<SessionReportPage> {
                     )
                   else
                     ...issues.map((issue) => _IssueCard(issue)),
-                  const SizedBox(height: 18),
-                  FilledButton.icon(
-                    onPressed: _openDetailedReport,
-                    icon: const Icon(Icons.open_in_new),
-                    label: const Text('打开完整证据报告'),
-                  ),
+                  if (_report?['report_url'] != null) ...[
+                    const SizedBox(height: 18),
+                    FilledButton.icon(
+                      onPressed: _openDetailedReport,
+                      icon: const Icon(Icons.open_in_new),
+                      label: const Text('打开完整证据报告'),
+                    ),
+                  ],
                   const SizedBox(height: 14),
                   Text(
                     '${formatSessionTime(widget.session.startedAt ?? widget.session.createdAt)}'
@@ -223,6 +237,7 @@ class _QualityBanner extends StatelessWidget {
       'pass' => '质量通过，可以查看动作指标与证据。',
       'limited' => '质量有限，部分指标只作为诊断参考。',
       'reject' => '拍摄质量未通过，系统不会给出动作纠正结论。',
+      'insufficient' => '有效帧不足，无法给出可靠的动作结论。',
       _ => '质量状态未知。',
     };
     return Container(

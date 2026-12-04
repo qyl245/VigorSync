@@ -31,7 +31,7 @@ manager = SessionManager(settings)
 
 
 class SessionStartPayload(BaseModel):
-    exercise: Literal["squat", "pushup"]
+    exercise: Literal["squat", "pushup", "plank"]
     view: Literal[
         "front",
         "rear",
@@ -84,6 +84,7 @@ def _session_payload(runtime: SessionRuntime) -> dict:
         "metrics": runtime.latest_metrics,
         "counts": runtime.counts,
         "startup_timings": runtime.startup_timings,
+        "camera": runtime.camera_info,
         "speech": runtime.speech_status,
         "error": runtime.error,
     }

@@ -236,6 +236,118 @@
         "rep",
         "clip"
       ]
+    },
+    "plank_body_line_break": {
+      "annotation_scope": [
+        "rep",
+        "clip"
+      ],
+      "action": "plank",
+      "family": "torso_control",
+      "views": [
+        "side_left",
+        "side_right"
+      ],
+      "metrics": [
+        "body_line_residual_ratio"
+      ],
+      "definition": "Shoulder-hip-ankle body line residual stays beyond the calibrated reference."
+    },
+    "plank_elbow_angle_off": {
+      "annotation_scope": [
+        "rep",
+        "clip"
+      ],
+      "action": "plank",
+      "family": "torso_control",
+      "views": [
+        "side_left",
+        "side_right"
+      ],
+      "metrics": [
+        "elbow_angle_deg"
+      ],
+      "definition": "The shoulder-elbow-wrist angle is outside the calibrated forearm support range."
+    },
+    "plank_head_dropped": {
+      "annotation_scope": [
+        "rep",
+        "clip"
+      ],
+      "action": "plank",
+      "family": "torso_control",
+      "views": [
+        "side_left",
+        "side_right"
+      ],
+      "metrics": [
+        "neck_line_signed_deg"
+      ],
+      "definition": "The head is dropped downward beyond the calibrated neck-line reference."
+    },
+    "plank_head_lifted": {
+      "annotation_scope": [
+        "rep",
+        "clip"
+      ],
+      "action": "plank",
+      "family": "torso_control",
+      "views": [
+        "side_left",
+        "side_right"
+      ],
+      "metrics": [
+        "neck_line_signed_deg"
+      ],
+      "definition": "The head is lifted upward beyond the calibrated neck-line reference."
+    },
+    "plank_hip_pike": {
+      "annotation_scope": [
+        "rep",
+        "clip"
+      ],
+      "action": "plank",
+      "family": "torso_control",
+      "views": [
+        "side_left",
+        "side_right"
+      ],
+      "metrics": [
+        "body_line_vertical_ratio"
+      ],
+      "definition": "The hip rises above the shoulder-ankle body line beyond the calibrated reference."
+    },
+    "plank_hip_sag": {
+      "annotation_scope": [
+        "rep",
+        "clip"
+      ],
+      "action": "plank",
+      "family": "torso_control",
+      "views": [
+        "side_left",
+        "side_right"
+      ],
+      "metrics": [
+        "body_line_vertical_ratio"
+      ],
+      "definition": "The hip drops below the shoulder-ankle body line beyond the calibrated reference."
+    },
+    "plank_shoulder_elbow_misalign": {
+      "annotation_scope": [
+        "rep",
+        "clip"
+      ],
+      "action": "plank",
+      "family": "torso_control",
+      "views": [
+        "side_left",
+        "side_right"
+      ],
+      "metrics": [
+        "shoulder_elbow_horizontal_ratio"
+      ],
+      "definition": "The shoulder is horizontally offset from the elbow beyond the calibrated ratio."
     }
   },
   "annotation_contract": {
