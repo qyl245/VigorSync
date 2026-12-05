@@ -93,6 +93,20 @@ class FakePose:
         return None
 
 
+class NoPersonPose:
+    def process(self, frame, frame_index: int, t_ms: int) -> PoseFrame:
+        del frame, frame_index, t_ms
+        return PoseFrame(
+            detected=False,
+            confidence=0.0,
+            landmarks=(),
+            angle=AngleObservation(None, 0.0, None, None),
+        )
+
+    def close(self) -> None:
+        return None
+
+
 class PlankFakePose:
     def __init__(self, hold_after_ms: int = 800) -> None:
         self.hold_after_ms = hold_after_ms
@@ -276,6 +290,52 @@ class RuntimeTests(unittest.TestCase):
             ]
             self.assertTrue(form_alerts)
             self.assertTrue(form_alerts[0]["payload"]["joints"])
+
+    def test_runtime_stays_preparing_without_a_detected_person(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            settings = Settings(
+                project_root=root,
+                session_root=root / "sessions",
+                host="127.0.0.1",
+                port=8020,
+                camera_index=0,
+                camera_width=64,
+                camera_height=48,
+                camera_fps=30,
+                camera_backend="auto",
+                jpeg_quality=80,
+                pose_model_complexity=0,
+                min_visibility=0.5,
+                metric_hz=5,
+                internal_token=None,
+                enable_dev_api=True,
+                allowed_origins=(),
+                inference_fps=120.0,
+                preview_fps=15.0,
+            )
+            request = SessionRequest(
+                session_id="s_no_person_test",
+                exercise="squat",
+                view="front",
+                target_reps=1,
+                session_dir=root / "sessions" / "s_no_person_test",
+                source_kind="video",
+            )
+            runtime = SessionRuntime(
+                request,
+                settings,
+                source_factory=lambda: BurstSource(count=1000),
+                estimator_factory=NoPersonPose,
+                recording_fps=30,
+            )
+            runtime.start()
+            time.sleep(0.8)
+
+            self.assertEqual("preparing", runtime.status)
+            self.assertNotIn("active_ms", runtime.startup_timings)
+            self.assertEqual(0, runtime.latest_metrics["reps"])
+            runtime.stop()
 
     def test_runtime_caps_inference_frequency(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
