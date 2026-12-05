@@ -12,6 +12,7 @@ EXCLUDED_PARTS = {
     "__pycache__",
     "build",
     "dist",
+    "reports",
     "webdata",
 }
 

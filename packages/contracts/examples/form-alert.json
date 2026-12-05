@@ -7,7 +7,7 @@
   "payload": {
     "code": "squat_depth_insufficient",
     "severity": "medium",
-    "message": "下蹲深度不够",
+    "message": "下蹲深度不足",
     "confidence": 0.88,
     "joints": [
       "left_knee",

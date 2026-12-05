@@ -23,6 +23,12 @@ String formatSessionDuration(Object? durationSeconds) {
   return seconds == 0 ? '$minutes 分钟' : '$minutes 分 $seconds 秒';
 }
 
+String formatSessionClock(Object? durationSeconds) {
+  if (durationSeconds is! num) return '--';
+  final total = durationSeconds.round().clamp(0, 24 * 60 * 60);
+  return '${_twoDigits(total ~/ 60)}:${_twoDigits(total % 60)}';
+}
+
 String sessionStatusLabel(String status) {
   return switch (status) {
     'created' => '已创建',

@@ -19,11 +19,15 @@ const elements = {
   exercise: document.querySelector("#exercise"),
   view: document.querySelector("#view"),
   targetReps: document.querySelector("#target-reps"),
+  targetRepsLabel: document.querySelector("#target-reps-label"),
   stream: document.querySelector("#stream"),
   exerciseName: document.querySelector("#exercise-name"),
   connectionBadge: document.querySelector("#connection-badge"),
   elapsedTime: document.querySelector("#elapsed-time"),
   repCount: document.querySelector("#rep-count"),
+  repUnit: document.querySelector("#rep-unit"),
+  repHeading: document.querySelector("#rep-heading"),
+  summaryRepsLabel: document.querySelector("#summary-reps-label"),
   repCluster: document.querySelector(".rep-cluster"),
   targetProgressText: document.querySelector("#target-progress-text"),
   targetProgress: document.querySelector("#target-progress"),
@@ -69,6 +73,7 @@ const elements = {
 const exerciseNames = {
   squat: "深蹲",
   pushup: "俯卧撑",
+  plank: "平板支撑",
 };
 
 const phaseNames = {
@@ -105,6 +110,7 @@ let lastMetrics = {
 const jointNames = {
   squat: "膝关节角度",
   pushup: "肘关节角度",
+  plank: "肘关节角度",
 };
 
 async function request(path, options = {}) {
@@ -234,12 +240,22 @@ function formatDuration(seconds) {
 function updateMetrics(metrics) {
   if (!metrics) return;
   lastMetrics = { ...lastMetrics, ...metrics };
+  const hold =
+    lastMetrics.exercise === "plank" || currentSession?.exercise === "plank";
   const reps = Number(lastMetrics.reps || 0);
+  const elapsed = Number(lastMetrics.elapsed_s || 0);
   const target = currentSession?.target_reps ?? Number(elements.targetReps.value);
-  elements.repCount.textContent = String(reps);
-  elements.targetProgressText.textContent = `${reps} / ${target}`;
-  elements.targetProgress.style.width = `${Math.min(100, (reps / Math.max(1, target)) * 100)}%`;
-  elements.repCluster.classList.toggle("target-hit", reps >= target);
+  const progressValue = hold ? elapsed : reps;
+  elements.repCount.textContent = hold
+    ? formatDuration(elapsed)
+    : String(reps);
+  elements.repUnit.textContent = hold ? "秒" : "次";
+  elements.repHeading.textContent = hold ? "HOLD TIME" : "REPETITIONS";
+  elements.targetProgressText.textContent = hold
+    ? `${formatDuration(elapsed)} / ${formatDuration(Number(target) || 0)}`
+    : `${reps} / ${target}`;
+  elements.targetProgress.style.width = `${Math.min(100, (progressValue / Math.max(1, target)) * 100)}%`;
+  elements.repCluster.classList.toggle("target-hit", progressValue >= target);
   elements.elapsedTime.textContent = formatDuration(lastMetrics.elapsed_s);
   elements.phaseLabel.textContent = lastMetrics.paused
     ? "已暂停"
@@ -313,7 +329,7 @@ function setConnection(text, online = false) {
 
 function applyDraftConfig(config) {
   if (!config) return;
-  if (["squat", "pushup"].includes(config.exercise)) {
+  if (["squat", "pushup", "plank"].includes(config.exercise)) {
     elements.exercise.value = config.exercise;
   }
   if (
@@ -333,6 +349,23 @@ function applyDraftConfig(config) {
   if (Number.isInteger(target) && target >= 1 && target <= 500) {
     elements.targetReps.value = String(target);
   }
+}
+
+function syncExerciseForm() {
+  const hold = elements.exercise.value === "plank";
+  for (const option of elements.view.options) {
+    const isSide =
+      option.value === "side_left" || option.value === "side_right";
+    option.disabled = hold && !isSide;
+  }
+  if (
+    hold &&
+    elements.view.value !== "side_left" &&
+    elements.view.value !== "side_right"
+  ) {
+    elements.view.value = "side_left";
+  }
+  elements.targetRepsLabel.textContent = hold ? "目标秒数" : "目标次数";
 }
 
 function isLiveStatus(status) {
@@ -677,10 +710,17 @@ async function attachSession(session, { waitForReady = true } = {}) {
   elements.jointName.textContent =
     jointNames[currentSession.exercise] || "关节角度";
   applyDraftConfig(currentSession);
+  syncExerciseForm();
   if (enteringTraining) {
-    elements.targetProgressText.textContent =
-      `0 / ${currentSession.target_reps}`;
-    elements.repCount.textContent = "0";
+    if (currentSession.exercise === "plank") {
+      elements.targetProgressText.textContent =
+        `00:00 / ${formatDuration(currentSession.target_reps)}`;
+      elements.repCount.textContent = "00:00";
+    } else {
+      elements.targetProgressText.textContent =
+        `0 / ${currentSession.target_reps}`;
+      elements.repCount.textContent = "0";
+    }
     elements.elapsedTime.textContent = "00:00";
     elements.angleValue.textContent = "--";
     elements.angleMarker.style.width = "0%";
@@ -917,7 +957,11 @@ async function showSummary(sessionId, detail = null) {
   const duration = summary.duration_s ?? lastMetrics.elapsed_s;
   const confidence = summary.mean_confidence ?? lastMetrics.confidence;
   const fps = summary.algorithm?.inference_fps ?? lastMetrics.fps;
-  elements.summaryReps.textContent = String(reps ?? 0);
+  const isHold = session.exercise === "plank";
+  elements.summaryRepsLabel.textContent = isHold ? "保持时长" : "完成次数";
+  elements.summaryReps.textContent = isHold
+    ? formatDuration(duration)
+    : String(reps ?? 0);
   elements.summaryDuration.textContent = formatDuration(duration);
   elements.summaryConfidence.textContent = confidence
     ? `${Math.round(Number(confidence) * 100)}%`
@@ -966,6 +1010,8 @@ function restart() {
 }
 
 elements.startForm.addEventListener("submit", startSession);
+elements.exercise.addEventListener("change", syncExerciseForm);
+syncExerciseForm();
 elements.speechButton.addEventListener("click", toggleSpeech);
 elements.pauseButton.addEventListener("click", togglePause);
 elements.cancelButton.addEventListener("click", cancelStart);

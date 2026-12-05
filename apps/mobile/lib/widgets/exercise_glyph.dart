@@ -15,7 +15,11 @@ class ExerciseGlyph extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Semantics(
-      label: exercise == 'squat' ? '深蹲动作' : '俯卧撑动作',
+      label: exercise == 'squat'
+          ? '深蹲动作'
+          : exercise == 'plank'
+          ? '平板支撑动作'
+          : '俯卧撑动作',
       image: true,
       child: CustomPaint(
         size: Size.square(size),
@@ -46,9 +50,41 @@ class _ExerciseGlyphPainter extends CustomPainter {
 
     if (exercise == 'squat') {
       _paintSquat(canvas, unit, stroke, head);
+    } else if (exercise == 'plank') {
+      _paintPlank(canvas, unit, stroke, head);
     } else {
       _paintPushup(canvas, unit, stroke, head);
     }
+  }
+
+  void _paintPlank(Canvas canvas, double unit, Paint stroke, Paint head) {
+    final ground = Paint()
+      ..color = color.withValues(alpha: 0.35)
+      ..strokeWidth = unit * 0.035
+      ..strokeCap = StrokeCap.round;
+    canvas.drawLine(
+      Offset(unit * 0.10, unit * 0.89),
+      Offset(unit * 0.90, unit * 0.89),
+      ground,
+    );
+
+    canvas.drawCircle(Offset(unit * 0.20, unit * 0.48), unit * 0.09, head);
+    final body = Path()
+      ..moveTo(unit * 0.29, unit * 0.55)
+      ..lineTo(unit * 0.58, unit * 0.65)
+      ..lineTo(unit * 0.86, unit * 0.79);
+    canvas.drawPath(body, stroke);
+
+    final arm = Path()
+      ..moveTo(unit * 0.32, unit * 0.56)
+      ..lineTo(unit * 0.32, unit * 0.80)
+      ..lineTo(unit * 0.50, unit * 0.80);
+    canvas.drawPath(arm, stroke);
+
+    final foot = Path()
+      ..moveTo(unit * 0.86, unit * 0.79)
+      ..lineTo(unit * 0.92, unit * 0.87);
+    canvas.drawPath(foot, stroke);
   }
 
   void _paintSquat(Canvas canvas, double unit, Paint stroke, Paint head) {

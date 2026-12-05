@@ -59,8 +59,8 @@ class SessionManager:
         source_kind: str = "camera",
         video_path: str | None = None,
     ) -> SessionRuntime:
-        if exercise not in {"squat", "pushup"}:
-            raise ValueError("exercise must be squat or pushup")
+        if exercise not in {"squat", "pushup", "plank"}:
+            raise ValueError("exercise must be squat, pushup or plank")
         if not 1 <= target_reps <= 500:
             raise ValueError("target_reps must be in [1, 500]")
         if source_kind not in {"camera", "video"}:

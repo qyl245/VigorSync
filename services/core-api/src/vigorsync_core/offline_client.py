@@ -66,6 +66,31 @@ class OfflineClient:
         )
         return response.json()
 
+    async def enqueue_plank(self, payload: dict[str, Any]) -> dict[str, Any]:
+        response = await self._request(
+            "POST",
+            "/internal/v1/plank-jobs",
+            json=payload,
+            timeout=10.0,
+        )
+        return response.json()
+
+    async def get_plank_job(self, job_id: str) -> dict[str, Any]:
+        response = await self._request(
+            "GET",
+            f"/internal/v1/plank-jobs/{job_id}",
+            timeout=3.0,
+        )
+        return response.json()
+
+    async def get_plank_result(self, job_id: str) -> dict[str, Any]:
+        response = await self._request(
+            "GET",
+            f"/internal/v1/plank-jobs/{job_id}/result",
+            timeout=10.0,
+        )
+        return response.json()
+
     async def get_job(self, job_id: str) -> dict[str, Any]:
         response = await self._request(
             "GET",

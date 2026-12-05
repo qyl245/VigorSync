@@ -1,5 +1,5 @@
 const WEEKDAY_LABELS = ["一", "二", "三", "四", "五", "六", "日"];
-const EXERCISE_LABELS = { squat: "深蹲", pushup: "俯卧撑" };
+const EXERCISE_LABELS = { squat: "深蹲", pushup: "俯卧撑", plank: "平板支撑" };
 
 export function mountWeeklyPlan(card, coreUrl) {
   card.innerHTML = `
@@ -10,10 +10,11 @@ export function mountWeeklyPlan(card, coreUrl) {
 
   function itemLabel(item) {
     const exercise = EXERCISE_LABELS[item.exercise] || item.exercise || "训练";
+    const unit = item.exercise === "plank" ? "秒" : "次";
     if (item.sets && item.target_reps) {
-      return `${exercise} · ${item.sets} 组 × ${item.target_reps} 次`;
+      return `${exercise} · ${item.sets} 组 × ${item.target_reps} ${unit}`;
     }
-    if (item.target_reps) return `${exercise} · ${item.target_reps} 次`;
+    if (item.target_reps) return `${exercise} · ${item.target_reps} ${unit}`;
     return exercise;
   }
 

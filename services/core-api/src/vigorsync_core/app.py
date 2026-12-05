@@ -7,8 +7,9 @@ import json
 import logging
 import secrets
 import shutil
+import time
 from contextlib import asynccontextmanager
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -89,7 +90,7 @@ class TodoUpdateBody(BaseModel):
 class WeeklyPlanBody(BaseModel):
     id: str | None = None
     weekday: int = Field(ge=1, le=7)
-    exercise: Literal["squat", "pushup"]
+    exercise: Literal["squat", "pushup", "plank"]
     view: ViewName | None = None
     sets: int | None = Field(default=None, ge=1, le=20)
     target_reps: int = Field(ge=1, le=500)
@@ -134,6 +135,19 @@ WEATHER_CODE_TEXT = {
 
 WEATHER_TTL_S = 1800.0
 
+
+def _monotonic() -> float:
+    return asyncio.get_running_loop().time()
+
+ARTIFACT_KEY_MAP = {
+    "video_path": "video",
+    "landmarks_path": "landmarks",
+    "events_path": "events",
+    "summary_path": "summary",
+}
+DELETE_RETRY_DELAYS_S = (1, 5, 30, 120, 600)
+RECONCILE_SETTLE_FLOOR_S = 30.0
+
 DEFAULT_MIRROR_MODULES = [
     {"id": "weather", "size": "1x2", "column": "left", "order": 0},
     {"id": "todo", "size": "1x2", "column": "left", "order": 1},
@@ -143,7 +157,7 @@ DEFAULT_MIRROR_MODULES = [
 
 
 class SessionCreate(BaseModel):
-    exercise: Literal["squat", "pushup"]
+    exercise: Literal["squat", "pushup", "plank"]
     view: Literal[
         "front",
         "rear",
@@ -164,7 +178,7 @@ class PairingClaim(BaseModel):
 
 
 class ControlConfig(BaseModel):
-    exercise: Literal["squat", "pushup"]
+    exercise: Literal["squat", "pushup", "plank"]
     view: Literal[
         "front",
         "rear",
@@ -243,6 +257,242 @@ def create_app(
     client_connections = {"count": 0}
     client_sockets: dict[str, set[WebSocket]] = {}
     weather_cache: dict[str, Any] = {}
+
+    def offline_jobs_root() -> Path | None:
+        if settings.offline_data_root is None:
+            return None
+        return (settings.offline_data_root / "jobs").resolve()
+
+    def resolve_storage_path(root: str, rel_path: str) -> Path | None:
+        if root == "session":
+            base = settings.session_root.resolve()
+        elif root == "offline":
+            if settings.offline_data_root is None:
+                return None
+            base = settings.offline_data_root.resolve()
+        else:
+            return None
+        if Path(rel_path).is_absolute():
+            return None
+        candidate = (base / rel_path).resolve()
+        try:
+            candidate.relative_to(base)
+        except ValueError:
+            return None
+        return candidate
+
+    def register_artifact_file(
+        session_id: str,
+        artifact_id: str,
+        root: str,
+        rel_path: str,
+    ) -> None:
+        path = resolve_storage_path(root, rel_path)
+        if path is None:
+            return
+        state = "ready" if path.is_file() else "missing"
+        size = path.stat().st_size if state == "ready" else None
+        database.register_artifact(
+            session_id=session_id,
+            artifact_id=artifact_id,
+            root=root,
+            rel_path=rel_path,
+            size_bytes=size,
+            state=state,
+        )
+
+    def register_live_artifacts(
+        session_id: str,
+        artifacts: dict[str, str],
+    ) -> None:
+        base = settings.session_root.resolve()
+        for key, artifact_id in ARTIFACT_KEY_MAP.items():
+            value = artifacts.get(key)
+            if not value:
+                continue
+            try:
+                rel_path = Path(value).resolve().relative_to(base).as_posix()
+            except (OSError, ValueError):
+                LOGGER.debug(
+                    "skip artifact outside session root: %s",
+                    value,
+                )
+                continue
+            register_artifact_file(session_id, artifact_id, "session", rel_path)
+
+    def register_report_artifacts(session_id: str, job_id: str) -> None:
+        if settings.offline_data_root is None:
+            return
+        job_rel = f"jobs/{job_id}/artifacts/{job_id}"
+        register_artifact_file(
+            session_id,
+            "report",
+            "offline",
+            f"{job_rel}/report_v2.html",
+        )
+        register_artifact_file(
+            session_id,
+            "clip",
+            "offline",
+            f"{job_rel}/media/{job_id}_clip.webm",
+        )
+
+    def backfill_manifest() -> int:
+        restored = 0
+        for record in database.list_sessions(limit=1000):
+            session_id = record["session_id"]
+            if database.list_artifacts(session_id):
+                continue
+            artifacts = record.get("artifacts") or {}
+            if not artifacts:
+                continue
+            register_live_artifacts(session_id, artifacts)
+            job_id = record.get("job_id")
+            if job_id and record.get("report_url"):
+                register_report_artifacts(session_id, job_id)
+            restored += 1
+        return restored
+
+    def future_stamp(seconds: float) -> str:
+        moment = datetime.now(timezone.utc) + timedelta(seconds=seconds)
+        return (
+            moment.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+        )
+
+    def perform_pending_deletions(limit: int = 50) -> None:
+        for item in database.due_pending_deletions(limit=limit):
+            path = resolve_storage_path(item["root"], item["rel_path"])
+            try:
+                if path is None:
+                    raise ValueError("invalid_deletion_path")
+                if path.is_dir() and not path.is_symlink():
+                    shutil.rmtree(path)
+                elif path.exists() or path.is_symlink():
+                    path.unlink()
+            except (OSError, ValueError):
+                attempts = int(item["attempts"]) + 1
+                delay = DELETE_RETRY_DELAYS_S[
+                    min(attempts - 1, len(DELETE_RETRY_DELAYS_S) - 1)
+                ]
+                LOGGER.warning(
+                    "deferred deletion of %s/%s (attempt %s)",
+                    item["root"],
+                    item["rel_path"],
+                    attempts,
+                )
+                database.reschedule_pending_deletion(
+                    item["id"],
+                    future_stamp(delay),
+                )
+            else:
+                database.complete_pending_deletion(item["id"])
+
+    def reconcile_once() -> dict[str, int]:
+        stats = {
+            "missing": 0,
+            "recovered": 0,
+            "orphan_sessions": 0,
+            "orphan_jobs": 0,
+        }
+        settle_s = max(RECONCILE_SETTLE_FLOOR_S, settings.reconcile_settle_s)
+        now = time.time()
+        for artifact in database.list_artifacts_by_state("ready"):
+            path = resolve_storage_path(
+                artifact["root"],
+                artifact["rel_path"],
+            )
+            if path is None or not path.is_file():
+                database.mark_artifact_state(
+                    artifact["session_id"],
+                    artifact["artifact_id"],
+                    "missing",
+                )
+                stats["missing"] += 1
+        for artifact in database.list_artifacts_by_state("missing"):
+            path = resolve_storage_path(
+                artifact["root"],
+                artifact["rel_path"],
+            )
+            if path is not None and path.is_file():
+                database.mark_artifact_state(
+                    artifact["session_id"],
+                    artifact["artifact_id"],
+                    "ready",
+                )
+                stats["recovered"] += 1
+        try:
+            session_entries = list(settings.session_root.resolve().iterdir())
+        except OSError:
+            session_entries = []
+        for entry in session_entries:
+            if (
+                not entry.is_dir()
+                or entry.is_symlink()
+                or entry.name.startswith(".")
+            ):
+                continue
+            if database.session_exists(entry.name):
+                continue
+            if database.has_pending_deletion("session", entry.name):
+                continue
+            try:
+                modified = entry.stat().st_mtime
+            except OSError:
+                continue
+            if now - modified < settle_s:
+                continue
+            stats["orphan_sessions"] += 1
+            if not settings.reconcile_delete_orphans:
+                LOGGER.info(
+                    "orphan session directory detected (delete disabled): %s",
+                    entry.name,
+                )
+                continue
+            database.queue_pending_deletion(
+                session_id="",
+                root="session",
+                rel_path=entry.name,
+            )
+        jobs_root = offline_jobs_root()
+        if jobs_root is not None and jobs_root.is_dir():
+            for entry in jobs_root.iterdir():
+                if not entry.is_dir() or entry.is_symlink():
+                    continue
+                if database.job_referenced(entry.name):
+                    continue
+                rel_path = f"jobs/{entry.name}"
+                if database.has_pending_deletion("offline", rel_path):
+                    continue
+                try:
+                    modified = entry.stat().st_mtime
+                except OSError:
+                    continue
+                if now - modified < settle_s:
+                    continue
+                stats["orphan_jobs"] += 1
+                if not settings.reconcile_delete_orphans:
+                    LOGGER.info(
+                        "orphan offline job detected (delete disabled): %s",
+                        entry.name,
+                    )
+                    continue
+                database.queue_pending_deletion(
+                    session_id="",
+                    root="offline",
+                    rel_path=rel_path,
+                )
+        return stats
+
+    async def maintenance_loop() -> None:
+        while True:
+            try:
+                perform_pending_deletions()
+                stats = reconcile_once()
+                if any(stats.values()):
+                    LOGGER.info("artifact reconcile stats: %s", stats)
+            except Exception:
+                LOGGER.warning("artifact maintenance failed", exc_info=True)
+            await asyncio.sleep(max(30.0, settings.reconcile_interval_s))
 
     async def publish_pairing_state() -> None:
         await hub.publish(
@@ -382,7 +632,7 @@ def create_app(
             return None
 
     async def weather_snapshot() -> dict[str, Any]:
-        now = asyncio.get_running_loop().time()
+        now = _monotonic()
         cached = weather_cache.get("payload")
         if cached is None:
             cached = persisted_weather_payload()
@@ -464,7 +714,28 @@ def create_app(
                 )
                 discovery_responder.stop()
                 discovery_responder = None
+        maintenance_task: asyncio.Task[None] | None = None
         try:
+            if settings.reconcile_enabled:
+                try:
+                    backfilled = backfill_manifest()
+                    if backfilled:
+                        LOGGER.info(
+                            "backfilled artifact manifests for %s sessions",
+                            backfilled,
+                        )
+                    stats = reconcile_once()
+                    if any(stats.values()):
+                        LOGGER.info("startup artifact reconcile: %s", stats)
+                    perform_pending_deletions()
+                except Exception:
+                    LOGGER.warning(
+                        "startup artifact reconcile failed",
+                        exc_info=True,
+                    )
+                maintenance_task = asyncio.create_task(maintenance_loop())
+            else:
+                maintenance_task = None
             for record in database.list_sessions(status="analyzing", limit=100):
                 if record.get("job_id"):
                     start_analysis_monitor(
@@ -473,6 +744,12 @@ def create_app(
                     )
             yield
         finally:
+            if maintenance_task is not None:
+                maintenance_task.cancel()
+                await asyncio.gather(
+                    maintenance_task,
+                    return_exceptions=True,
+                )
             tasks = list(analysis_tasks.values())
             for task in tasks:
                 task.cancel()
@@ -564,20 +841,9 @@ def create_app(
         ):
             raise HTTPException(status_code=400, detail="invalid_session_path")
 
-        staged: Path | None = None
+        targets: list[tuple[str, str]] = []
         if candidate.exists() or candidate.is_symlink():
-            staged = session_root / (
-                f".deleting-{session_id}-{secrets.token_hex(4)}"
-            )
-            candidate.replace(staged)
-        try:
-            database.delete_session(session_id)
-        except Exception:
-            if staged is not None and staged.exists():
-                staged.replace(candidate)
-            raise
-        if staged is not None:
-            shutil.rmtree(staged)
+            targets.append(("session", session_id))
 
         job_id = record.get("job_id")
         if job_id and settings.offline_data_root is not None:
@@ -591,7 +857,10 @@ def create_app(
                     detail="invalid_offline_job_path",
                 ) from exc
             if offline_job.is_dir():
-                shutil.rmtree(offline_job)
+                targets.append(("offline", f"jobs/{job_id}"))
+
+        database.begin_session_deletion(session_id, targets)
+        perform_pending_deletions()
 
     async def publish_session_deleted(session_id: str) -> None:
         payload = {
@@ -702,6 +971,9 @@ def create_app(
             ),
             "issues": issues,
             "realtime_review": result.get("realtime_review"),
+            "hold_duration_s": sample.get("hold_duration_s"),
+            "valid_frame_ratio": sample.get("valid_frame_ratio"),
+            "target_seconds": sample.get("target_seconds"),
         }
 
     async def mark_analysis_failed(
@@ -738,10 +1010,15 @@ def create_app(
     async def monitor_analysis(session_id: str, job_id: str) -> None:
         last_stage: str | None = None
         last_progress = -1.0
+        is_plank = job_id.startswith("job_plank_")
         deadline = asyncio.get_running_loop().time() + 15 * 60
         while asyncio.get_running_loop().time() < deadline:
             try:
-                job = await offline.get_job(job_id)
+                job = await (
+                    offline.get_plank_job(job_id)
+                    if is_plank
+                    else offline.get_job(job_id)
+                )
             except OfflineWorkerError as exc:
                 await asyncio.sleep(2.0)
                 if asyncio.get_running_loop().time() >= deadline:
@@ -779,7 +1056,11 @@ def create_app(
             status = job.get("status")
             if status == "succeeded":
                 try:
-                    result = await offline.get_result(job_id)
+                    result = await (
+                        offline.get_plank_result(job_id)
+                        if is_plank
+                        else offline.get_result(job_id)
+                    )
                 except OfflineWorkerError as exc:
                     await mark_analysis_failed(
                         session_id,
@@ -789,10 +1070,12 @@ def create_app(
                     )
                     return
                 summary = analysis_summary(result)
-                ticket = secrets.token_urlsafe(24)
-                report_url = (
-                    f"/api/v1/reports/{ticket}/report_v2.html"
-                )
+                if is_plank:
+                    ticket = None
+                    report_url = None
+                else:
+                    ticket = secrets.token_urlsafe(24)
+                    report_url = f"/api/v1/reports/{ticket}/report_v2.html"
                 previous_status = get_session_or_404(session_id)["status"]
                 database.update_session(
                     session_id,
@@ -803,6 +1086,8 @@ def create_app(
                     report_ticket=ticket,
                     report_url=report_url,
                 )
+                if not is_plank:
+                    register_report_artifacts(session_id, job_id)
                 await append_and_publish(
                     session_id,
                     "session.state",
@@ -856,7 +1141,12 @@ def create_app(
         artifacts: dict[str, str],
     ) -> dict[str, Any]:
         record = get_session_or_404(session_id)
-        job_id = record.get("job_id") or f"job_{secrets.token_hex(8)}"
+        is_plank = record["exercise"] == "plank"
+        job_id = record.get("job_id") or (
+            f"job_plank_{secrets.token_hex(8)}"
+            if is_plank
+            else f"job_{secrets.token_hex(8)}"
+        )
         video_path = artifacts.get("video_path")
         events_path = artifacts.get("events_path")
         database.update_session(
@@ -874,17 +1164,29 @@ def create_app(
             )
             return get_session_or_404(session_id)
         try:
-            await offline.enqueue(
-                {
-                    "job_id": job_id,
-                    "session_id": session_id,
-                    "source_path": video_path,
-                    "exercise": record["exercise"],
-                    "view": record["view"],
-                    "rotation": "none",
-                    "realtime_events_path": events_path,
-                },
-            )
+            if is_plank:
+                await offline.enqueue_plank(
+                    {
+                        "job_id": job_id,
+                        "session_id": session_id,
+                        "landmarks_path": artifacts.get("landmarks_path") or "",
+                        "summary_path": artifacts.get("summary_path"),
+                        "target_seconds": record["target_reps"],
+                        "view": record["view"],
+                    },
+                )
+            else:
+                await offline.enqueue(
+                    {
+                        "job_id": job_id,
+                        "session_id": session_id,
+                        "source_path": video_path,
+                        "exercise": record["exercise"],
+                        "view": record["view"],
+                        "rotation": "none",
+                        "realtime_events_path": events_path,
+                    },
+                )
         except OfflineWorkerError as exc:
             await mark_analysis_failed(
                 session_id,
@@ -902,6 +1204,14 @@ def create_app(
         return get_session_or_404(session_id)
 
     async def create_session(payload: SessionCreate) -> dict[str, Any]:
+        if payload.exercise == "plank" and payload.view not in {
+            "side_left",
+            "side_right",
+        }:
+            raise HTTPException(
+                status_code=400,
+                detail="plank_requires_side_view",
+            )
         session_id = f"s_{secrets.token_hex(12)}"
         return database.create_session(
             session_id=session_id,
@@ -984,11 +1294,13 @@ def create_app(
             await live.resume(session_id)
         elif command == "stop":
             result = await live.stop(session_id)
+            artifacts = result.get("artifacts") or {}
             database.update_session(
                 session_id,
-                artifacts=result.get("artifacts"),
+                artifacts=artifacts,
                 live_summary=result.get("summary"),
             )
+            register_live_artifacts(session_id, artifacts)
             if not settings.offline_analysis_enabled:
                 return await complete_without_analysis(
                     session_id,
@@ -1413,7 +1725,10 @@ def create_app(
     )
     async def get_report(session_id: str) -> dict[str, Any]:
         record = get_session_or_404(session_id)
-        if not record["report_url"]:
+        if not record["report_url"] and not (
+            record["status"] == "completed"
+            and record.get("analysis_summary")
+        ):
             raise HTTPException(status_code=409, detail="report_not_ready")
         return {
             "session_id": session_id,
@@ -1498,15 +1813,54 @@ def create_app(
         record = get_session_or_404(session_id)
         artifacts = record.get("artifacts") or {}
         removed: list[str] = []
+        session_root = settings.session_root.resolve()
         for key in ("video_path", "landmarks_path"):
             path = artifacts.get(key)
-            if path:
-                candidate = Path(path)
-                if candidate.is_file():
-                    candidate.unlink()
-                    removed.append(str(candidate))
-        if include_report and record["report_url"]:
-            database.update_session(session_id, report_url=None)
+            if not path:
+                continue
+            candidate = Path(path)
+            try:
+                candidate.resolve().relative_to(session_root)
+            except (OSError, ValueError):
+                continue
+            if candidate.is_file():
+                candidate.unlink()
+                removed.append(str(candidate))
+                database.mark_artifact_state(
+                    session_id,
+                    ARTIFACT_KEY_MAP[key],
+                    "tombstoned",
+                )
+            elif not candidate.exists():
+                database.mark_artifact_state(
+                    session_id,
+                    ARTIFACT_KEY_MAP[key],
+                    "missing",
+                )
+        if include_report:
+            for item in database.list_artifacts(session_id):
+                if item["artifact_id"] not in {"report", "clip"}:
+                    continue
+                path = resolve_storage_path(item["root"], item["rel_path"])
+                if path is not None and path.is_file():
+                    path.unlink()
+                    removed.append(str(path))
+                    database.mark_artifact_state(
+                        session_id,
+                        item["artifact_id"],
+                        "tombstoned",
+                    )
+                else:
+                    database.mark_artifact_state(
+                        session_id,
+                        item["artifact_id"],
+                        "missing",
+                    )
+            database.update_session(
+                session_id,
+                report_ticket=None,
+                report_url=None,
+            )
         return {"removed": removed}
 
     @app.delete(
@@ -1597,6 +1951,7 @@ def create_app(
             artifacts=payload.artifacts,
             live_summary=payload.summary,
         )
+        register_live_artifacts(session_id, payload.artifacts)
         if not settings.offline_analysis_enabled:
             completed = await complete_without_analysis(
                 session_id,
@@ -1678,6 +2033,18 @@ def create_app(
         require_loopback(request)
         records = database.list_sessions(limit=50)
         return {"items": [public_session(record) for record in records]}
+
+    @app.post("/dev/v1/maintenance/reconcile")
+    async def dev_reconcile(request: Request) -> dict[str, Any]:
+        require_loopback(request)
+        pending_before = len(database.list_pending_deletions())
+        perform_pending_deletions(limit=1000)
+        stats = reconcile_once()
+        return {
+            "stats": stats,
+            "pending_before": pending_before,
+            "pending_after": len(database.list_pending_deletions()),
+        }
 
     @app.get("/dev/v1/weather")
     async def dev_weather(request: Request) -> dict[str, Any]:

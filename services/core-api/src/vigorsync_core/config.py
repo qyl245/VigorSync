@@ -65,6 +65,10 @@ class Settings:
     discovery_enabled: bool = True
     discovery_port: int = 8765
     mirror_name: str = "VigorSync Mirror"
+    reconcile_enabled: bool = True
+    reconcile_interval_s: float = 600.0
+    reconcile_settle_s: float = 300.0
+    reconcile_delete_orphans: bool = False
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -141,6 +145,17 @@ class Settings:
             not in {"0", "false", "no", "off"},
             discovery_port=int(os.getenv("VIGORSYNC_DISCOVERY_PORT", "8765")),
             mirror_name=os.getenv("VIGORSYNC_MIRROR_NAME", "VigorSync Mirror"),
+            reconcile_enabled=_env_bool("VIGORSYNC_RECONCILE_ENABLED", True),
+            reconcile_interval_s=float(
+                os.getenv("VIGORSYNC_RECONCILE_INTERVAL_S", "600")
+            ),
+            reconcile_settle_s=float(
+                os.getenv("VIGORSYNC_RECONCILE_SETTLE_S", "300")
+            ),
+            reconcile_delete_orphans=_env_bool(
+                "VIGORSYNC_RECONCILE_DELETE_ORPHANS",
+                False,
+            ),
         )
 
     def ensure_directories(self) -> None:

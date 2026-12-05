@@ -32,6 +32,9 @@ class FormFaultEvaluation:
 
 
 JOINT_IDS = {
+    "nose": 0,
+    "left_ear": 7,
+    "right_ear": 8,
     "left_shoulder": 11,
     "right_shoulder": 12,
     "left_elbow": 13,
@@ -61,7 +64,7 @@ class FormFaultDetector:
         *,
         min_visibility: float = 0.5,
     ) -> None:
-        if exercise not in {"squat", "pushup"}:
+        if exercise not in {"squat", "pushup", "plank"}:
             raise ValueError(f"unsupported exercise: {exercise}")
         self.exercise = exercise
         self.view = view
@@ -75,7 +78,17 @@ class FormFaultDetector:
         frame_width: int,
         frame_height: int,
     ) -> FormFaultEvaluation:
-        if not pose.detected or phase not in MOVING_PHASES:
+        if not pose.detected:
+            return FormFaultEvaluation()
+
+        if self.exercise == "plank":
+            return self._plank(
+                pose.landmarks,
+                frame_width,
+                frame_height,
+            )
+
+        if phase not in MOVING_PHASES:
             return FormFaultEvaluation()
 
         if self.exercise == "squat":
@@ -169,7 +182,7 @@ class FormFaultDetector:
         return FormFault(
             code=code,
             severity=issue.default_severity,
-            message=issue.short_cue,
+            message=issue.title,
             confidence=confidence,
             joints=tuple(joints or issue.live_joints),
         )
@@ -263,12 +276,12 @@ class FormFaultDetector:
             True,
         )
 
-    def _pushup_body_line(
+    def _body_line_ratio(
         self,
         landmarks: Iterable[Landmark],
         frame_width: int,
         frame_height: int,
-    ) -> tuple[tuple[FormFault, ...], bool]:
+    ) -> tuple[float, float] | None:
         points = self._landmarks(
             landmarks,
             (
@@ -281,7 +294,7 @@ class FormFaultDetector:
             ),
         )
         if points is None:
-            return (), False
+            return None
         shoulder_x = (
             points["left_shoulder"].x + points["right_shoulder"].x
         ) / 2.0
@@ -300,37 +313,209 @@ class FormFaultDetector:
         body_y = (ankle_y - shoulder_y) * frame_height
         body_length = math.hypot(body_x, body_y)
         if body_length < max(1, frame_height) * 0.15:
-            return (), False
+            return None
         span = body_x * body_x + body_y * body_y
         hip_dx = (hip_x - shoulder_x) * frame_width
         hip_dy = (hip_y - shoulder_y) * frame_height
         projection = (hip_dx * body_x + hip_dy * body_y) / span
         if not 0.12 <= projection <= 0.88:
-            return (), False
+            return None
         expected_y = shoulder_y + projection * (ankle_y - shoulder_y)
         vertical_ratio = (hip_y - expected_y) * frame_height / body_length
-        confidence = self._confidence(points.values())
+        return vertical_ratio, self._confidence(points.values())
+
+    def _pushup_body_line(
+        self,
+        landmarks: Iterable[Landmark],
+        frame_width: int,
+        frame_height: int,
+    ) -> tuple[tuple[FormFault, ...], bool]:
+        result = self._body_line_ratio(
+            landmarks,
+            frame_width,
+            frame_height,
+        )
+        if result is None:
+            return (), False
+        vertical_ratio, confidence = result
         if vertical_ratio > 0.065:
             return (
-                (
-                    self._fault(
-                        "pushup_hip_sag",
-                        confidence,
-                    ),
-                ),
+                (self._fault("pushup_hip_sag", confidence),),
                 True,
             )
         if vertical_ratio < -0.08:
             return (
-                (
-                    self._fault(
-                        "pushup_hip_pike",
-                        confidence,
-                    ),
-                ),
+                (self._fault("pushup_hip_pike", confidence),),
                 True,
             )
         return (), True
+
+    def _plank(
+        self,
+        landmarks: Iterable[Landmark],
+        frame_width: int,
+        frame_height: int,
+    ) -> FormFaultEvaluation:
+        side = "left" if self.view == "side_left" else "right"
+        other = "right" if side == "left" else "left"
+        arm = self._landmarks(
+            landmarks,
+            (
+                f"{side}_shoulder",
+                f"{side}_elbow",
+                f"{side}_wrist",
+            ),
+        )
+        if arm is None:
+            side = other
+            arm = self._landmarks(
+                landmarks,
+                (
+                    f"{side}_shoulder",
+                    f"{side}_elbow",
+                    f"{side}_wrist",
+                ),
+            )
+
+        candidates: list[FormFault] = []
+        evaluated: set[str] = set()
+        if arm is not None:
+            shoulder = arm[f"{side}_shoulder"]
+            elbow = arm[f"{side}_elbow"]
+            wrist = arm[f"{side}_wrist"]
+            upper_length = math.hypot(
+                (shoulder.x - elbow.x) * frame_width,
+                (shoulder.y - elbow.y) * frame_height,
+            )
+            if upper_length > 1e-6:
+                evaluated.add("plank_shoulder_elbow_misalign")
+                horizontal_ratio = (
+                    abs(shoulder.x - elbow.x)
+                    * frame_width
+                    / upper_length
+                )
+                if horizontal_ratio > 0.18:
+                    candidates.append(
+                        self._fault(
+                            "plank_shoulder_elbow_misalign",
+                            self._confidence((shoulder, elbow, wrist)),
+                            (f"{side}_shoulder", f"{side}_elbow"),
+                        )
+                    )
+            elbow_angle = _angle_deg_pixels(
+                shoulder,
+                elbow,
+                wrist,
+                frame_width,
+                frame_height,
+            )
+            if elbow_angle is not None:
+                evaluated.add("plank_elbow_angle_off")
+                if not 80.0 <= elbow_angle <= 100.0:
+                    candidates.append(
+                        self._fault(
+                            "plank_elbow_angle_off",
+                            self._confidence((shoulder, elbow, wrist)),
+                            (f"{side}_elbow", f"{side}_wrist"),
+                        )
+                    )
+
+        head = self._plank_head(
+            landmarks,
+            side,
+            frame_width,
+            frame_height,
+        )
+        if head is not None:
+            head_candidates, head_codes = head
+            candidates.extend(head_candidates)
+            evaluated.update(head_codes)
+
+        body_line = self._body_line_ratio(
+            landmarks,
+            frame_width,
+            frame_height,
+        )
+        if body_line is not None:
+            evaluated.update({"plank_hip_sag", "plank_hip_pike"})
+            vertical_ratio, confidence = body_line
+            if vertical_ratio > 0.065:
+                candidates.append(
+                    self._fault("plank_hip_sag", confidence)
+                )
+            elif vertical_ratio < -0.08:
+                candidates.append(
+                    self._fault("plank_hip_pike", confidence)
+                )
+
+        return FormFaultEvaluation(
+            candidates=tuple(candidates),
+            evaluated_codes=frozenset(evaluated),
+        )
+
+    def _plank_head(
+        self,
+        landmarks: Iterable[Landmark],
+        side: str,
+        frame_width: int,
+        frame_height: int,
+    ) -> tuple[tuple[FormFault, ...], set[str]] | None:
+        points = self._landmarks(
+            landmarks,
+            (f"{side}_shoulder", f"{side}_hip"),
+        )
+        if points is None:
+            return None
+        by_id = {landmark.id: landmark for landmark in landmarks}
+        ear = None
+        for name in (
+            f"{side}_ear",
+            "left_ear" if side == "right" else "right_ear",
+        ):
+            landmark = by_id.get(JOINT_IDS[name])
+            if (
+                landmark is not None
+                and landmark.visibility >= self.min_visibility
+            ):
+                ear = landmark
+                break
+        if ear is None:
+            return None
+        shoulder = points[f"{side}_shoulder"]
+        hip = points[f"{side}_hip"]
+        torso_x = (shoulder.x - hip.x) * frame_width
+        torso_y = (shoulder.y - hip.y) * frame_height
+        neck_x = (ear.x - shoulder.x) * frame_width
+        neck_y = (ear.y - shoulder.y) * frame_height
+        if (torso_x == 0.0 and torso_y == 0.0) or (
+            neck_x == 0.0 and neck_y == 0.0
+        ):
+            return None
+        signed = math.degrees(
+            math.atan2(
+                torso_x * neck_y - torso_y * neck_x,
+                torso_x * neck_x + torso_y * neck_y,
+            )
+        )
+        if torso_x > 0.0:
+            signed = -signed
+        confidence = round(
+            min(shoulder.visibility, hip.visibility, ear.visibility),
+            6,
+        )
+        evaluated = {"plank_head_lifted", "plank_head_dropped"}
+        joints = (f"{side}_shoulder", f"{side}_ear")
+        if signed > 15.0:
+            return (
+                (self._fault("plank_head_lifted", confidence, joints),),
+                evaluated,
+            )
+        if signed < -20.0:
+            return (
+                (self._fault("plank_head_dropped", confidence, joints),),
+                evaluated,
+            )
+        return (), evaluated
 
     def _pushup_elbow_flare(
         self,

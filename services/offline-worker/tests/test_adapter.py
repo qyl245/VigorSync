@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -159,6 +160,92 @@ class OfflineWorkerAdapterTests(unittest.TestCase):
         self.assertEqual(400, response.status_code)
         self.assertEqual(
             "realtime_events_outside_session",
+            response.json()["detail"],
+        )
+
+    def _plank_payload(
+        self,
+        landmarks: Path,
+        summary: Path,
+    ) -> dict[str, object]:
+        return {
+            "job_id": "job_plank_0123456789abcdef",
+            "session_id": "s_0123456789abcdef01234567",
+            "landmarks_path": str(landmarks),
+            "summary_path": str(summary),
+            "target_seconds": 60,
+            "view": "side_left",
+        }
+
+    def _plank_session_files(self) -> tuple[Path, Path]:
+        session_dir = adapter._SESSION_ROOT / "s_0123456789abcdef01234567"
+        (session_dir / "input").mkdir(parents=True)
+        (session_dir / "live").mkdir()
+        landmarks = session_dir / "input" / "landmarks.jsonl"
+        landmarks.write_text("{}\n", encoding="utf-8")
+        summary = session_dir / "live" / "summary.json"
+        summary.write_text(
+            '{"exercise": "plank", "view": "side_left", "duration_s": 30.0}',
+            encoding="utf-8",
+        )
+        return landmarks, summary
+
+    def test_plank_job_is_authenticated_and_produces_result(self) -> None:
+        landmarks, summary = self._plank_session_files()
+        payload = self._plank_payload(landmarks, summary)
+        headers = {"X-Internal-Token": adapter._OFFLINE_TOKEN}
+
+        denied = self.client.post("/internal/v1/plank-jobs", json=payload)
+        self.assertEqual(401, denied.status_code)
+
+        first = self.client.post(
+            "/internal/v1/plank-jobs",
+            headers=headers,
+            json=payload,
+        )
+        self.assertEqual(202, first.status_code, first.text)
+        self.assertTrue(first.json()["job_id"].startswith("job_plank_"))
+        second = self.client.post(
+            "/internal/v1/plank-jobs",
+            headers=headers,
+            json=payload,
+        )
+        self.assertEqual(202, second.status_code, second.text)
+
+        job_id = str(payload["job_id"])
+        status = self.client.get(
+            f"/internal/v1/plank-jobs/{job_id}",
+            headers=headers,
+        ).json()
+        for _ in range(100):
+            if status["status"] in {"succeeded", "failed"}:
+                break
+            time.sleep(0.05)
+            status = self.client.get(
+                f"/internal/v1/plank-jobs/{job_id}",
+                headers=headers,
+            ).json()
+        self.assertIn(status["status"], {"succeeded", "failed"}, status)
+        if status["status"] == "succeeded":
+            result = self.client.get(
+                f"/internal/v1/plank-jobs/{job_id}/result",
+                headers=headers,
+            )
+            self.assertEqual(200, result.status_code, result.text)
+            self.assertEqual(0, result.json()["sample"]["rep_count"])
+
+    def test_plank_job_requires_prefix(self) -> None:
+        landmarks, summary = self._plank_session_files()
+        payload = self._plank_payload(landmarks, summary)
+        payload["job_id"] = "job_0123456789abcdef"
+        response = self.client.post(
+            "/internal/v1/plank-jobs",
+            headers={"X-Internal-Token": adapter._OFFLINE_TOKEN},
+            json=payload,
+        )
+        self.assertEqual(400, response.status_code)
+        self.assertEqual(
+            "invalid_plank_job_id",
             response.json()["detail"],
         )
 

@@ -921,7 +921,7 @@ components:
           maximum: 7
         exercise:
           type: string
-          enum: [squat, pushup]
+          enum: [squat, pushup, plank]
         view:
           type: [string, 'null']
           enum: [front, rear, oblique_left, oblique_right, side_left, side_right, unknown, null]
@@ -972,7 +972,7 @@ components:
           maximum: 7
         exercise:
           type: string
-          enum: [squat, pushup]
+          enum: [squat, pushup, plank]
         view:
           type: [string, 'null']
           enum: [front, rear, oblique_left, oblique_right, side_left, side_right, unknown, null]
