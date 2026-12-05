@@ -1066,10 +1066,12 @@ def create_app(
                     )
                     return
                 summary = analysis_summary(result)
-                ticket = secrets.token_urlsafe(24)
-                report_url = (
-                    f"/api/v1/reports/{ticket}/report_v2.html"
-                )
+                if is_plank:
+                    ticket = None
+                    report_url = None
+                else:
+                    ticket = secrets.token_urlsafe(24)
+                    report_url = f"/api/v1/reports/{ticket}/report_v2.html"
                 previous_status = get_session_or_404(session_id)["status"]
                 database.update_session(
                     session_id,
@@ -1080,7 +1082,8 @@ def create_app(
                     report_ticket=ticket,
                     report_url=report_url,
                 )
-                register_report_artifacts(session_id, job_id)
+                if not is_plank:
+                    register_report_artifacts(session_id, job_id)
                 await append_and_publish(
                     session_id,
                     "session.state",
@@ -1830,8 +1833,30 @@ def create_app(
                     ARTIFACT_KEY_MAP[key],
                     "missing",
                 )
-        if include_report and record["report_url"]:
-            database.update_session(session_id, report_url=None)
+        if include_report:
+            for item in database.list_artifacts(session_id):
+                if item["artifact_id"] not in {"report", "clip"}:
+                    continue
+                path = resolve_storage_path(item["root"], item["rel_path"])
+                if path is not None and path.is_file():
+                    path.unlink()
+                    removed.append(str(path))
+                    database.mark_artifact_state(
+                        session_id,
+                        item["artifact_id"],
+                        "tombstoned",
+                    )
+                else:
+                    database.mark_artifact_state(
+                        session_id,
+                        item["artifact_id"],
+                        "missing",
+                    )
+            database.update_session(
+                session_id,
+                report_ticket=None,
+                report_url=None,
+            )
         return {"removed": removed}
 
     @app.delete(
@@ -1923,10 +1948,7 @@ def create_app(
             live_summary=payload.summary,
         )
         register_live_artifacts(session_id, payload.artifacts)
-        if (
-            not settings.offline_analysis_enabled
-            or record["exercise"] == "plank"
-        ):
+        if not settings.offline_analysis_enabled:
             completed = await complete_without_analysis(
                 session_id,
                 payload.summary,

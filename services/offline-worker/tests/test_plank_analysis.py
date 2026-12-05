@@ -88,7 +88,7 @@ class PlankAnalysisTests(unittest.TestCase):
         self,
         frames: list[dict],
         *,
-        duration_s: float = 12.0,
+        duration_s: float | None = 12.0,
         view: str = "side_left",
         target_seconds: int | None = 60,
     ) -> dict:
@@ -96,15 +96,15 @@ class PlankAnalysisTests(unittest.TestCase):
             "\n".join(json.dumps(frame) for frame in frames) + "\n",
             encoding="utf-8",
         )
+        summary: dict = {
+            "exercise": "plank",
+            "view": view,
+            "mean_confidence": 0.9,
+        }
+        if duration_s is not None:
+            summary["duration_s"] = duration_s
         self.summary.write_text(
-            json.dumps(
-                {
-                    "exercise": "plank",
-                    "view": view,
-                    "duration_s": duration_s,
-                    "mean_confidence": 0.9,
-                }
-            ),
+            json.dumps(summary),
             encoding="utf-8",
         )
         return analyze_plank(
@@ -223,6 +223,23 @@ class PlankAnalysisTests(unittest.TestCase):
         )
         self.assertGreaterEqual(issue["anchor_s"], 5.0)
         self.assertLessEqual(issue["evidence_interval_s"][1], 5.9)
+
+    def test_without_hold_window_is_insufficient(self) -> None:
+        result = self.analyze(self.standing(0))
+        self.assertEqual("insufficient", result["sample"]["status"])
+        self.assertEqual("insufficient", result["sample"]["quality_status"])
+        self.assertEqual(0.0, result["sample"]["hold_duration_s"])
+        self.assertEqual([], result["issues"])
+
+    def test_missing_summary_duration_uses_hold_window(self) -> None:
+        frames = (
+            self.standing(0)
+            + self.repeated(start_ms=5000)
+            + self.standing(10000)
+        )
+        result = self.analyze(frames, duration_s=None)
+        self.assertEqual(0.9, result["sample"]["hold_duration_s"])
+        self.assertFalse(result["sample"]["target_reached"])
 
 
 if __name__ == "__main__":

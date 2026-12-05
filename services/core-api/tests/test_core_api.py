@@ -870,6 +870,128 @@ class CoreApiTests(unittest.TestCase):
             report.json()["summary"]["hold_duration_s"],
         )
 
+    def test_plank_finalize_enqueues_offline_analysis(self) -> None:
+        created = self.client.post(
+            "/api/v1/sessions",
+            headers={**self.headers, "Idempotency-Key": "plank-finalize-create"},
+            json={"exercise": "plank", "view": "side_left", "target_reps": 60},
+        )
+        self.assertEqual(200, created.status_code, created.text)
+        session_id = created.json()["session_id"]
+        Database(self.settings.db_path).update_session(
+            session_id,
+            status="stopping",
+        )
+        session_dir = self.settings.session_root / session_id
+        (session_dir / "input").mkdir(parents=True, exist_ok=True)
+        video = session_dir / "input" / "source.mp4"
+        video.write_bytes(b"video")
+
+        finalized = self.client.post(
+            f"/api/v1/internal/sessions/{session_id}/finalize",
+            json={
+                "artifacts": {
+                    "video_path": str(video),
+                    "landmarks_path": "/tmp/landmarks.jsonl",
+                    "events_path": "/tmp/events.jsonl",
+                    "summary_path": "/tmp/summary.json",
+                },
+                "summary": {"reps": 0, "duration_s": 61.2},
+            },
+        )
+        self.assertEqual(200, finalized.status_code, finalized.text)
+        body = finalized.json()
+        self.assertEqual("analyzing", body["status"])
+        self.assertTrue(body["job_id"].startswith("job_plank_"))
+        self.assertEqual(
+            ("enqueue_plank", body["job_id"]),
+            self.offline.calls[-1],
+        )
+
+    def test_plank_analysis_completes_with_summary_only(self) -> None:
+        with TestClient(self.app) as client:
+            created = client.post(
+                "/api/v1/sessions",
+                headers={
+                    **self.headers,
+                    "Idempotency-Key": "plank-monitor-create",
+                },
+                json={
+                    "exercise": "plank",
+                    "view": "side_left",
+                    "target_reps": 60,
+                },
+            )
+            self.assertEqual(200, created.status_code, created.text)
+            session_id = created.json()["session_id"]
+            started = client.post(
+                f"/api/v1/sessions/{session_id}/start",
+                headers={
+                    "Authorization": f"Bearer {self.token}",
+                    "Idempotency-Key": "plank-monitor-start",
+                },
+            )
+            self.assertEqual(200, started.status_code, started.text)
+            client.post(
+                f"/api/v1/internal/sessions/{session_id}/state",
+                json={
+                    "status": "active",
+                    "t_ms": 300,
+                    "payload": {
+                        "exercise": "plank",
+                        "phase": "unknown",
+                        "reps": 0,
+                        "confidence": 0.9,
+                        "fps": 12.0,
+                        "paused": False,
+                    },
+                },
+            )
+            stopped = client.post(
+                f"/api/v1/sessions/{session_id}/stop",
+                headers={
+                    "Authorization": f"Bearer {self.token}",
+                    "Idempotency-Key": "plank-monitor-stop",
+                },
+            )
+            self.assertEqual(200, stopped.status_code, stopped.text)
+            job_id = stopped.json()["job_id"]
+            self.offline.jobs[job_id].update(
+                status="succeeded",
+                stage="completed",
+                progress=1.0,
+            )
+            deadline = time.time() + 5.0
+            current = client.get(
+                f"/api/v1/sessions/{session_id}",
+                headers={"Authorization": f"Bearer {self.token}"},
+            ).json()
+            while current["status"] != "completed" and time.time() < deadline:
+                time.sleep(0.1)
+                current = client.get(
+                    f"/api/v1/sessions/{session_id}",
+                    headers={"Authorization": f"Bearer {self.token}"},
+                ).json()
+            self.assertEqual("completed", current["status"])
+            self.assertIsNone(current["report_url"])
+            database = Database(self.settings.db_path)
+            self.assertIsNone(database.get_session(session_id)["report_ticket"])
+            self.assertEqual(
+                [],
+                [
+                    item
+                    for item in database.list_artifacts(session_id)
+                    if item["artifact_id"] in {"report", "clip"}
+                ],
+            )
+            report = client.get(
+                f"/api/v1/sessions/{session_id}/report",
+                headers={"Authorization": f"Bearer {self.token}"},
+            )
+            self.assertEqual(200, report.status_code, report.text)
+            self.assertIsNone(report.json()["report_url"])
+            self.assertEqual(61.2, report.json()["summary"]["hold_duration_s"])
+
     def test_mirror_websocket_snapshot(self) -> None:
         self.create_session()
         with self.client.websocket_connect(
@@ -1604,6 +1726,70 @@ class CoreApiTests(unittest.TestCase):
             f"/api/v1/reports/{current['report_url'].split('/')[4]}/media",
             public.text,
         )
+
+    def test_delete_media_include_report_invalidates_report(self) -> None:
+        session = self.create_session()
+        session_id = session["session_id"]
+        job_id = "job_report_cleanup"
+        ticket = "report-cleanup-ticket"
+        report_url = f"/api/v1/reports/{ticket}/report_v2.html"
+        report_dir = (
+            self.settings.offline_data_root
+            / "jobs"
+            / job_id
+            / "artifacts"
+            / job_id
+        )
+        (report_dir / "media").mkdir(parents=True)
+        (report_dir / "report_v2.html").write_text(
+            "<html>report</html>",
+            encoding="utf-8",
+        )
+        clip = report_dir / "media" / f"{job_id}_clip.webm"
+        clip.write_bytes(b"clip")
+        database = Database(self.settings.db_path)
+        database.update_session(
+            session_id,
+            status="completed",
+            job_id=job_id,
+            report_ticket=ticket,
+            report_url=report_url,
+            analysis_summary={"rep_count": 8},
+        )
+        database.register_artifact(
+            session_id=session_id,
+            artifact_id="report",
+            root="offline",
+            rel_path=f"jobs/{job_id}/artifacts/{job_id}/report_v2.html",
+        )
+        database.register_artifact(
+            session_id=session_id,
+            artifact_id="clip",
+            root="offline",
+            rel_path=(
+                f"jobs/{job_id}/artifacts/{job_id}/media/"
+                f"{job_id}_clip.webm"
+            ),
+        )
+        self.assertEqual(200, self.client.get(report_url).status_code)
+
+        deleted = self.client.delete(
+            f"/api/v1/sessions/{session_id}/media?include_report=true",
+            headers={"Authorization": f"Bearer {self.token}"},
+        )
+        self.assertEqual(200, deleted.status_code, deleted.text)
+        self.assertFalse((report_dir / "report_v2.html").exists())
+        self.assertFalse(clip.exists())
+        record = database.get_session(session_id)
+        self.assertIsNone(record["report_url"])
+        self.assertIsNone(record["report_ticket"])
+        self.assertEqual(404, self.client.get(report_url).status_code)
+        artifacts = {
+            item["artifact_id"]: item["state"]
+            for item in database.list_artifacts(session_id)
+        }
+        self.assertEqual("tombstoned", artifacts["report"])
+        self.assertEqual("tombstoned", artifacts["clip"])
 
 
 if __name__ == "__main__":

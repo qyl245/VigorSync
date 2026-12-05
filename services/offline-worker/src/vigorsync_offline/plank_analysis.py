@@ -463,7 +463,6 @@ def analyze_plank(
     valid_frames = 0
     confidence_sum = 0.0
     confidence_count = 0
-    last_t_ms = 0
     stats: dict[str, dict[str, Any]] = {}
 
     with landmarks_path.open(encoding="utf-8") as handle:
@@ -479,12 +478,11 @@ def analyze_plank(
                 t_ms = max(0, int(record.get("t_ms") or 0))
             except (TypeError, ValueError):
                 t_ms = 0
-            last_t_ms = max(last_t_ms, t_ms)
             width = int(record.get("width") or 0)
             height = int(record.get("height") or 0)
             if width <= 0 or height <= 0:
                 continue
-            if hold_window is not None and not (
+            if hold_window is None or not (
                 hold_window[0] <= t_ms <= hold_window[1]
             ):
                 continue
@@ -517,9 +515,12 @@ def analyze_plank(
                     stat["times"].append(t_ms)
                     stat["confidences"].append(outcome["confidence"])
 
-    duration_s = _numeric(summary, "duration_s")
-    if duration_s is None:
-        duration_s = last_t_ms / 1000.0
+    if hold_window is None:
+        duration_s = 0.0
+    else:
+        duration_s = _numeric(summary, "duration_s")
+        if duration_s is None:
+            duration_s = (hold_window[1] - hold_window[0]) / 1000.0
     valid_ratio = valid_frames / total_frames if total_frames else 0.0
 
     if (
