@@ -135,6 +135,10 @@ WEATHER_CODE_TEXT = {
 
 WEATHER_TTL_S = 1800.0
 
+
+def _monotonic() -> float:
+    return asyncio.get_running_loop().time()
+
 ARTIFACT_KEY_MAP = {
     "video_path": "video",
     "landmarks_path": "landmarks",
@@ -628,7 +632,7 @@ def create_app(
             return None
 
     async def weather_snapshot() -> dict[str, Any]:
-        now = asyncio.get_running_loop().time()
+        now = _monotonic()
         cached = weather_cache.get("payload")
         if cached is None:
             cached = persisted_weather_payload()
